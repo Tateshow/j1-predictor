@@ -258,7 +258,8 @@ class Quota {
   block(until, exhausted) { this.blockedUntil = until; if (exhausted) this.used = Math.max(this.used, CFG.daily); this.save(); }
   left() { this.roll(); return Math.max(0, CFG.daily - this.used); }
   take(kind) { this.roll(); if (this.used >= CFG.daily) return false; this.used++; this.byKind[kind] = (this.byKind[kind] || 0) + 1; this.save(); return true; }
-  syncRemaining(rem) { const u = CFG.daily - rem; if (u > this.used) { this.used = u; this.save(); } }
+  // API が返す残り回数を正とする（増える方向にも減る方向にも合わせる）
+  syncRemaining(rem) { const u = Math.max(0, CFG.daily - rem); if (u !== this.used) { this.used = u; this.save(); } }
   save() { if (this.key) LS.set(this.key, { day: this.day, used: this.used, byKind: this.byKind, blockedUntil: this.blockedUntil || 0 }); }
 }
 

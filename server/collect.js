@@ -40,7 +40,10 @@ const { App, CFG } = lib;
   App.store = store;
 
   // API の回数（日本時間 9:00 区切り）はデータと一緒に保存して引き継ぐ
-  const q = new lib.Quota(null); const sq = meta.serverQuota;
+  // キーが変わったら（別アカウントなど）回数の記録を引き継がない。キーそのものは保存せず、判別用の短い指紋だけ残す
+  const keyFp = KEY ? require('crypto').createHash('sha256').update(KEY).digest('hex').slice(0, 8) : '';
+  const q = new lib.Quota(null); let sq = meta.serverQuota;
+  if (sq && keyFp && sq.keyFp !== keyFp) { lib.log('[サーバー] APIキーの変更を検知したため、使用回数の記録をリセット'); sq = null; }
   if (sq && sq.day === q.day) { q.used = sq.used || 0; q.byKind = sq.byKind || {}; }
   q.blockedUntil = sq?.blockedUntil || 0;
   let calls = 0; const take = q.take.bind(q); q.take = k => { const ok = take(k); if (ok) calls++; return ok; };
@@ -65,7 +68,7 @@ const { App, CFG } = lib;
 
   const after = JSON.stringify({ ...store, meta: { ...meta, cloud: undefined, serverQuota: undefined } });
   const changed = after !== before;
-  meta.serverQuota = { day: q.day, used: q.used, byKind: q.byKind, blockedUntil: q.blockedUntil || 0 };
+  meta.serverQuota = { day: q.day, used: q.used, byKind: q.byKind, blockedUntil: q.blockedUntil || 0, keyFp: keyFp || meta.serverQuota?.keyFp || '' };
   if (changed) meta.cloud = { updatedAt: Date.now(), calls, used: q.used, remaining: q.left(), stop: stop || `${calls}回取得` };
   if (changed || !DRY) fs.writeFileSync(file, JSON.stringify(store));
   setOutput('changed', changed ? 'true' : 'false');
