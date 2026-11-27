@@ -747,16 +747,17 @@ function currentPrediction(m) {
 /* ---------- 5. Scheduler ---------- */
 // 試合ごとの更新スロット。at は キックオフからの分（実時間）。前後半間15分のハーフタイムを考慮
 const SLOT_DEFS = [
-  { kind: 'lineup', label: 'スタメン', off: -40, prio: 2 },
-  { kind: 'pre', label: '試合前', off: -38, prio: 3 },
-  { kind: 'live', label: "15'", off: 15, prio: 9 },
-  { kind: 'live', label: "30'", off: 30, prio: 7 },
-  { kind: 'live', label: 'HT', off: 52, prio: 4 },
-  { kind: 'live', label: "60'", off: 77, prio: 6 },
-  { kind: 'live', label: "75'", off: 92, prio: 5 },
-  { kind: 'live', label: "90'", off: 107, prio: 8 },
-  { kind: 'final', label: '結果', off: 122, prio: 1 },
+  { kind: 'lineup', label: 'スタメン', off: -43, prio: 2 },   // 発表（約60分前）後の最初の起動
+  { kind: 'pre', label: '試合前', off: -43, prio: 3 },        // 天候・主審・Highlightly の試合前予測
+  { kind: 'live', label: "15'", off: 17, prio: 9 },           // 前半17分ごろ
+  { kind: 'live', label: "30'", off: 32, prio: 7 },           // 前半32分ごろ
+  { kind: 'live', label: 'HT', off: 62, prio: 4 },            // 後半開始直前（ハーフタイムのスコア）
+  { kind: 'live', label: "60'", off: 77, prio: 6 },           // 後半60分ごろ
+  { kind: 'live', label: "75'", off: 92, prio: 5 },           // 後半75分ごろ
+  { kind: 'live', label: "90'", off: 107, prio: 8 },          // 後半90分ごろ
+  { kind: 'final', label: '結果', off: 122, prio: 1 },        // 試合終了後
 ];
+const PLAN_VERSION = 2;
 const isApi = () => CFG.mode === 'api';
 function log(msg, cls) { const L = App.store.meta.log = App.store.meta.log || []; L.push({ t: Date.now(), msg, cls }); if (L.length > 200) L.splice(0, L.length - 200); }
 function mergeMatch(n) {
@@ -766,7 +767,11 @@ function mergeMatch(n) {
 }
 function todaysMatches(day) { return Object.values(App.store.matches).filter(m => m.ko && jstDay(m.ko) === day && m.status !== 'PST').sort((a, b) => a.ko - b.ko); }
 function ensurePlan(day) {
-  const meta = App.store.meta; if (meta.plan && meta.plan.day === day) return;
+  const meta = App.store.meta;
+  if (meta.plan && meta.plan.day === day) {
+    const started = Object.values(meta.plan.slots || {}).flat().some(x => x.state !== 'pending');
+    if (meta.plan.v === PLAN_VERSION || started) return;
+  }
   const ms = todaysMatches(day); const N = ms.length;
   const firstSlot = N ? Math.min(...ms.map(m => m.ko)) + Math.min(...SLOT_DEFS.map(d => d.off)) * MIN : Date.now();
   const usedThere = quotaDay(firstSlot) === quotaDay(Date.now()) ? (App.quota.used || 0) : 0;   // リセット前に作る計画は、リセット後の100回を前提にする
@@ -774,7 +779,7 @@ function ensurePlan(day) {
   const keep = SLOT_DEFS.slice().sort((a, b) => a.prio - b.prio).slice(0, Math.max(0, per));
   const slots = {};
   ms.forEach(m => { slots[m.id] = SLOT_DEFS.filter(d => keep.includes(d)).map(d => ({ kind: d.kind, label: d.label, at: m.ko + d.off * MIN, state: 'pending' })); });
-  meta.plan = { day, perMatch: per, n: N, slots, createdAt: Date.now() };
+  meta.plan = { day, perMatch: per, n: N, slots, createdAt: Date.now(), v: PLAN_VERSION };
   if (N) log(`本日のJ1は${N}試合。1試合あたり${per}回（${keep.map(k => k.label).join('・')}）の更新を割り当て${usedThere ? '' : `（${resetLabel()} のリセット後の回数から確保）`}`);
 }
 function remainingPlanned() { const p = App.store.meta.plan; if (!p) return 0; const until = nextReset(); return Object.values(p.slots).flat().filter(s => s.state === 'pending' && s.at < until).length; }
@@ -807,7 +812,8 @@ async function runDueSlots(now) {
   const plan = App.store.meta.plan; if (!plan) return;
   for (const [id, slots] of Object.entries(plan.slots)) {
     const m = App.store.matches[id]; if (!m) continue;
-    const due = slots.filter(s => s.state === 'pending' && s.at <= now); if (!due.length) continue;
+    const early = (CFG.slotEarlyMin || 0) * MIN;
+    const due = slots.filter(s => s.state === 'pending' && s.at - (s.kind === 'final' ? 0 : early) <= now); if (!due.length) continue;
     let run = due;
     if (isApi()) {
       // アプリを閉じていた間の古いライブ枠は最新の1つだけ実行して節約
@@ -1184,7 +1190,7 @@ function renderConfig() {
     leagueOut, msg)));
   el.append(h('div', { class: 'panel' }, h('h2', null, 'API呼び出しの配分'), h('div', { class: 'form' },
     h('div', { class: 'row2' }, f('cfgDaily', '1日の上限', inp('cfgDaily', 'daily', 'number', { min: 10 })), f('cfgReserve', '予備（日程取得・再試行）', inp('cfgReserve', 'reserve', 'number', { min: 0 })), f('cfgCap', '1試合あたりの最大更新回数', inp('cfgCap', 'perMatchCap', 'number', { min: 1, max: 9 })), f('cfgReset', 'APIの回数リセット時刻（日本時間・時）', inp('cfgReset', 'resetHour', 'number', { min: 0, max: 23 }))),
-    h('div', { class: 'sub' }, '1試合9回の内訳: スタメン(−40分)・試合前の天候/主審(−38分)・15分・30分・HT・60分・75分・90分・試合結果。予算が足りない日は 15分 → 90分 → 30分 → 60分 → 75分 → HT の順に削ります。変更は翌日の計画から反映されます。'))));
+    h('div', { class: 'sub' }, '1試合9回の内訳: スタメンと試合前の天候/主審（キックオフ43分前）・前半17分・32分・HT・後半60分・75分・90分ごろ・試合結果（キックオフ122分後）。サーバーの起動（毎時2・17・32・47分）に合わせた時刻です。予算が足りない日は 15分 → 90分 → 30分 → 60分 → 75分 → HT の順に削ります。変更は翌日の計画から反映されます。'))));
   const fileIn = h('input', { type: 'file', id: 'cfgImport', accept: '.json,application/json', hidden: true, onchange: async e => { const file = e.target.files[0]; if (!file) return; try { const j = JSON.parse(await file.text()); if (!j.matches) throw new Error('形式が違います'); App.store = j; await IDB.set('store', j); recompute(true); render(); dmsg.textContent = `${Object.keys(j.matches).length}試合を読み込みました`; } catch (er) { dmsg.textContent = '読み込めません: ' + er.message; } } });
   const dmsg = h('div', { class: 'msg' });
   el.append(h('div', { class: 'panel' }, h('h2', null, 'スマホで実データを動かす'),
