@@ -235,12 +235,14 @@ const IDB = {
 };
 
 /* ---------- config ---------- */
-const DEFAULT_CFG = { mode: 'demo', apiKey: '', endpoint: 'direct', leagueId: '84182', seasons: '2025,2026,2027', currentSeason: '2027', daily: 100, reserve: 2, perMatchCap: 9, resetHour: 9 };
+const DEFAULT_CFG = { mode: 'demo', apiKey: '', endpoint: 'direct', leagueId: '84182', seasons: '2025,2026,2027', currentSeason: '2027', daily: 100, reserve: 2, perMatchCap: 9, resetHour: 9, dataUrl: 'https://raw.githubusercontent.com/Tateshow/j1-predictor/data/data.json' };
 let CFG = { ...DEFAULT_CFG, ...LS.get('j1lab.cfg', {}) };
 // 旧既定値からの移行（実APIの確認結果に合わせる）
 if (!CFG.leagueId) CFG.leagueId = '84182';
 if (CFG.seasons === '2025,2026' && CFG.currentSeason === '2026') { CFG.seasons = '2025,2026,2027'; CFG.currentSeason = '2027'; }
 const saveCfg = () => LS.set('j1lab.cfg', CFG);
+// GitHub Pages 版は、サーバー（GitHub Actions）が集めたデータを読むモードに一度だけ切り替える
+try { if (location.hostname.endsWith('github.io') && !CFG.serverMigrated) { CFG.mode = 'cloud'; CFG.serverMigrated = true; saveCfg(); } } catch (e) { }
 
 /* ---------- 2. Quota ---------- */
 const KIND_LABEL = { fixtures: '当日の日程', pre: '試合前（天候・主審）', lineup: 'スタメン', live: 'ライブ更新', final: '結果取得', list: '過去日程', history: '過去試合詳細', hlineup: '過去スタメン', other: 'その他' };
@@ -847,10 +849,27 @@ async function backfill() {
     n++; await sleep(1200);
   }
 }
+// サーバー収集データ（GitHub Actions が data ブランチに保存する data.json）
+async function loadCloudData() {
+  const base = CFG.dataUrl || 'data.json'; const url = base + (base.includes('?') ? '&' : '?') + 't=' + Math.floor(Date.now() / 60000);
+  try {
+    const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) return null; const d = await r.json();
+    if (!d?.matches || !Object.keys(d.matches).length) return null;
+    d.meta = d.meta || {}; d.meta.listed = d.meta.listed || {}; d.meta.log = d.meta.log || []; d.predLog = d.predLog || {}; return d;
+  } catch (e) { return null; }
+}
+// 試合の前後（キックオフ90分前〜150分後）は3分ごと、それ以外は20分ごとに読み直す
+async function refreshCloud() {
+  const now = Date.now(); const busy = Object.values(App.store.matches).some(m => m.ko && m.ko - 90 * MIN <= now && now <= m.ko + 150 * MIN);
+  if (now - (App.cloudFetchedAt || 0) < (busy ? 3 : 20) * MIN) return;
+  App.cloudFetchedAt = now; const d = await loadCloudData(); if (!d) return;
+  if ((d.meta.cloud?.updatedAt || 0) === (App.store.meta.cloud?.updatedAt || 0)) return;
+  App.store = d; App.retrain = true;
+}
 async function tick() {
   if (App.busy) return; App.busy = true;
   try {
-    if (CFG.mode === 'cloud') return;
+    if (CFG.mode === 'cloud') { await refreshCloud(); return; }
     if (isApi() && (!CFG.apiKey || !CFG.leagueId)) return;
     if (isApi() && App.quota.blocked()) return;
     const now = Date.now(), day = jstDay(now);
@@ -869,7 +888,7 @@ async function tick() {
       App.retrainDeferred = true; if (App.retrain || App.dirty || !App.feat) recompute(false);
     } else if (want || App.dirty || !App.feat) { if (App.retrainDeferred && want) log('保留していた再学習を実行'); recompute(want || !App.model); App.retrainDeferred = false; }
     App.retrain = App.dirty = false;
-    try { updatePredLog(Date.now()); } catch (e) { log('予測ログの更新に失敗 – ' + e.message, 'err'); }
+    if (CFG.mode !== 'cloud') { try { updatePredLog(Date.now()); } catch (e) { log('予測ログの更新に失敗 – ' + e.message, 'err'); } }
     if (isApi()) IDB.set('store', App.store);
     render();
   }
@@ -921,8 +940,8 @@ function matchCard(m) {
 function renderPredict() {
   const el = $('#view-predict'); el.replaceChildren();
   const cl = App.store.meta.cloud;
-  if (CFG.mode === 'cloud') el.append(h('div', { class: 'notice' }, h('b', null, 'クラウドで毎日自動収集した実データ。'), `最終更新 ${cl ? fmtDate(cl.updatedAt) + ' ' + fmtTime(cl.updatedAt) : '—'}・${Object.keys(App.store.matches).length}試合。試合中の15分ごとの更新はここでは行わず、スマホのスタンドアロン版が担当します。`));
-  if (CFG.mode === 'demo' && App.cloudMissing) el.append(h('div', { class: 'notice warn' }, h('b', null, 'クラウド収集データがまだありません。'), '最初の自動収集が終わるまでサンプルを表示しています。'));
+  if (CFG.mode === 'cloud') el.append(h('div', { class: 'notice' }, h('b', null, 'サーバー（GitHub Actions）が自動収集した実データ。'), `最終更新 ${cl ? fmtDate(cl.updatedAt) + ' ' + fmtTime(cl.updatedAt) : '—'}・${Object.keys(App.store.matches).length}試合。スマホを閉じていても、スタメン・試合中の更新・過去データの収集はサーバー側で続きます。`));
+  if (CFG.mode === 'demo' && App.cloudMissing) el.append(h('div', { class: 'notice warn' }, h('b', null, 'サーバー収集データを読み込めませんでした。'), '通信状況を確認してください（claude.ai のアーティファクト内からは読み込めません）。いまはサンプルを表示しています。'));
   if (CFG.mode === 'demo') el.append(h('div', { class: 'notice warn' }, h('b', null, 'サンプルデータで動作中。'), 'チーム名・結果はすべて架空のシミュレーションです（一部チームには「雨に強い」「ホームで強い」などの傾向を仕込んであり、要因分析タブでモデルが見つけられるか確認できます）。今日の9試合は現在時刻に合わせて進行し、更新は予定した枠（試合前・15分ごと・結果）でだけ反映されます。実データは「設定」でHighlightlyのAPIキーを入れて切り替えます。'));
   else if (CFG.mode === 'api' && (!CFG.apiKey || !CFG.leagueId)) el.append(h('div', { class: 'notice warn' }, h('b', null, 'APIキーとリーグIDが未設定です。'), '「設定」タブで入力すると、日程の取得と過去データの収集が始まります。'));
   const now = Date.now(), today = jstDay(now); const all = Object.values(App.store.matches).filter(m => m.ko).sort((a, b) => a.ko - b.ko);
@@ -1102,19 +1121,19 @@ function teamPanel(M) {
 }
 function cloudPanel() {
   const cl = App.store.meta.cloud || {};
-  return h('div', { class: 'panel' }, h('h2', null, 'クラウド自動収集'),
-    h('div', { class: 'sub' }, '毎日1回、クラウドの定期実行タスクが Highlightly から取得し、このページのデータを更新します。試合がある日は、スマホでのライブ更新用に「残り試合数×9+2」回を残して止まります。'),
+  return h('div', { class: 'panel' }, h('h2', null, 'サーバー自動収集（GitHub Actions）'),
+    h('div', { class: 'sub' }, 'GitHub Actions が15分ごとに起動し、試合日の更新（スタメン・試合前・15分ごと・結果）と、空いた枠での過去データ収集、キックオフ時点の予測の記録を行います。このページは開くたびに、試合の前後は3分ごとにそのデータを読み込みます。GitHub 側の混雑で起動が数分〜20分ほど遅れることがあります。'),
     h('div', { class: 'tiles' },
-      h('div', { class: 'tile' }, h('div', { class: 'k' }, '最終更新'), h('div', { class: 'v', style: 'font-size:16px' }, cl.updatedAt ? `${fmtDate(cl.updatedAt)} ${fmtTime(cl.updatedAt)}` : '—')),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, 'データの最終更新'), h('div', { class: 'v', style: 'font-size:16px' }, cl.updatedAt ? `${fmtDate(cl.updatedAt)} ${fmtTime(cl.updatedAt)}` : '—')),
       h('div', { class: 'tile' }, h('div', { class: 'k' }, '前回の使用回数'), h('div', { class: 'v' }, String(cl.calls ?? '—'))),
-      h('div', { class: 'tile' }, h('div', { class: 'k' }, '前回終了時のAPI残り'), h('div', { class: 'v' }, String(cl.remaining ?? '—')))),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '本日のAPI使用（サーバー）'), h('div', { class: 'v' }, cl.used != null ? `${cl.used} / ${CFG.daily}` : String(cl.remaining ?? '—')))),
     cl.stop ? h('div', { class: 'sub' }, '前回の停止理由: ' + cl.stop) : null);
 }
 function renderData() {
   const el = $('#view-data'); el.replaceChildren(); const q = App.quota; q.roll();
-  if (CFG.mode === 'cloud') { el.append(cloudPanel()); renderBackfill(el); return; }
   const plan = App.store.meta.plan; const left = q.left(); const planned = remainingPlanned();
-  el.append(h('div', { class: 'panel' }, h('h2', null, `本日のAPI使用量${CFG.mode === 'demo' ? '（サンプルでは仮想カウント）' : ''}`),
+  if (CFG.mode === 'cloud') el.append(cloudPanel());
+  else el.append(h('div', { class: 'panel' }, h('h2', null, `本日のAPI使用量${CFG.mode === 'demo' ? '（サンプルでは仮想カウント）' : ''}`),
     h('div', { class: 'tiles' },
       h('div', { class: 'tile' }, h('div', { class: 'k' }, `使用済み（${resetLabel()}リセット）`), h('div', { class: 'v' }, `${q.used} / ${CFG.daily}`), h('div', { class: 'c' }, q.blocked() ? `休止中: ${fmtTime(q.blockedUntil)} に再開` : 'この端末で数えた回数。同じキーを他で使うとずれます')),
       h('div', { class: 'tile' }, h('div', { class: 'k' }, '試合更新用に予約'), h('div', { class: 'v' }, String(planned))),
@@ -1150,11 +1169,12 @@ function renderConfig() {
   const f = (id, label, input) => h('div', { class: 'field' }, h('label', { for: id }, label), input);
   const inp = (id, key, type = 'text', extra = {}) => h('input', { id, type, value: CFG[key], autocomplete: 'off', ...extra, onchange: e => { CFG[key] = type === 'number' ? +e.target.value : e.target.value.trim(); saveCfg(); } });
   const msg = h('div', { class: 'msg', id: 'cfgMsg' });
-  const modeSel = h('select', { id: 'cfgMode', onchange: e => { CFG.mode = e.target.value; saveCfg(); boot(); } }, h('option', { value: 'cloud', selected: CFG.mode === 'cloud' }, 'クラウド自動収集データ（毎日更新）'), h('option', { value: 'demo', selected: CFG.mode === 'demo' }, 'サンプルデータ（架空リーグ）'), h('option', { value: 'api', selected: CFG.mode === 'api' }, 'Highlightly API（実データ）'));
+  const modeSel = h('select', { id: 'cfgMode', onchange: e => { CFG.mode = e.target.value; saveCfg(); boot(); } }, h('option', { value: 'cloud', selected: CFG.mode === 'cloud' }, 'サーバー収集データ（GitHub Actions・推奨）'), h('option', { value: 'demo', selected: CFG.mode === 'demo' }, 'サンプルデータ（架空リーグ）'), h('option', { value: 'api', selected: CFG.mode === 'api' }, 'Highlightly API（実データ）'));
   const epSel = h('select', { id: 'cfgEp', onchange: e => { CFG.endpoint = e.target.value; saveCfg(); } }, h('option', { value: 'direct', selected: CFG.endpoint === 'direct' }, 'Highlightly 直接 (soccer.highlightly.net)'), h('option', { value: 'rapidapi', selected: CFG.endpoint === 'rapidapi' }, 'RapidAPI 経由'));
   const leagueOut = h('div', { class: 'btns' });
   el.append(h('div', { class: 'panel' }, h('h2', null, 'データソース'), h('div', { class: 'form' },
     f('cfgMode', 'モード', modeSel),
+    f('cfgDataUrl', 'サーバー収集データのURL', inp('cfgDataUrl', 'dataUrl')),
     f('cfgKey', 'APIキー（この端末のブラウザ内にだけ保存）', inp('cfgKey', 'apiKey', 'password')),
     f('cfgEp', '接続先', epSel),
     h('div', { class: 'row2' }, f('cfgLeague', 'J1リーグのleagueId', inp('cfgLeague', 'leagueId')), f('cfgCur', '現在のシーズン', inp('cfgCur', 'currentSeason')), f('cfgSeasons', '収集するシーズン（カンマ区切り）', inp('cfgSeasons', 'seasons'))),
@@ -1182,7 +1202,7 @@ async function saveFile(name, data, msgEl) {
 function renderHeader() {
   const c = $('#hdrChips'); c.replaceChildren(); const q = App.quota; if (!q) return; q.roll();
   const liveN = Object.values(App.store.matches).filter(m => m.status === 'LIVE' || m.status === 'HT').length;
-  c.append(h('span', { class: 'chip ' + (CFG.mode === 'demo' ? 'demo' : 'api') }, h('i', { class: 'dot' }), CFG.mode === 'demo' ? 'サンプル' : CFG.mode === 'cloud' ? 'クラウド収集' : '実データ'));
+  c.append(h('span', { class: 'chip ' + (CFG.mode === 'demo' ? 'demo' : 'api') }, h('i', { class: 'dot' }), CFG.mode === 'demo' ? 'サンプル' : CFG.mode === 'cloud' ? 'サーバー収集' : 'API直接'));
   if (CFG.mode === 'cloud') { const cl = App.store.meta.cloud; if (cl?.updatedAt) c.append(h('span', { class: 'quota' }, `更新 ${fmtDate(cl.updatedAt)} ${fmtTime(cl.updatedAt)}`)); return; }
   if (liveN) c.append(h('span', { class: 'chip live' }, h('i', { class: 'dot' }), `${liveN}試合 LIVE`));
   if (App.retrainDeferred) c.append(h('span', { class: 'chip', title: '試合中はモデルの重みを固定し、試合終了後にまとめて再学習します' }, '再学習は試合後'));
@@ -1203,10 +1223,9 @@ let timer = null;
 async function boot() {
   clearInterval(timer); App.model = null; App.feat = null; App.store = null;
   if (CFG.mode === 'cloud') {
-    let data = null;
-    try { const r = await fetch('data.json', { cache: 'no-store' }); if (r.ok) data = await r.json(); } catch (e) { }
-    if (!data?.matches || !Object.keys(data.matches).length) { App.cloudMissing = true; CFG.mode = 'demo'; return boot(); }
-    App.quota = new Quota(null); App.provider = null; App.store = data; data.meta = data.meta || {}; data.meta.listed = data.meta.listed || {}; data.meta.log = data.meta.log || []; delete data.meta.plan;
+    const data = await loadCloudData();
+    if (!data) { App.cloudMissing = true; CFG.mode = 'demo'; return boot(); }
+    App.quota = new Quota(null); App.provider = null; App.store = data; App.cloudFetchedAt = Date.now();
   }
   else if (CFG.mode === 'demo') { const demo = buildDemo(Date.now()); App.quota = new Quota(null); App.provider = new DemoProvider(demo, App.quota); App.store = demo.store; }
   else { App.quota = new Quota('j1lab.quota'); App.provider = new HighlightlyProvider(App.quota); App.store = (await IDB.get('store')) || emptyStore();

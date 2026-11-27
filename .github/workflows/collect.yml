@@ -1,0 +1,50 @@
+name: J1 データ収集
+
+# 15分ごと（GitHub の混雑する毎時0分を避けて 7・22・37・52分）。手動実行も可
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 前の実行が終わる前に次が始まらないようにする（データの上書き競合を防ぐ）
+concurrency:
+  group: j1-collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 前回のデータを取得（data ブランチ）
+        run: |
+          mkdir -p work
+          if git fetch --depth=1 origin data; then git show FETCH_HEAD:data.json > work/data.json; else echo '{}' > work/data.json; fi
+
+      - name: 収集・予測
+        id: collect
+        env:
+          HIGHLIGHTLY_API_KEY: ${{ secrets.HIGHLIGHTLY_API_KEY }}
+        run: node server/collect.js work/data.json
+
+      - name: data ブランチへ保存（履歴は1件だけ残して上書き）
+        if: steps.collect.outputs.changed == 'true'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd work
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data.json
+          git commit -q -m "data: $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
