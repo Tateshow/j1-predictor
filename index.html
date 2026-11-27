@@ -1,9 +1,9 @@
 <!doctype html>
-<html data-theme="light" style="color-scheme: light;"><head><!-- frame-runtime --><!-- /frame-runtime --><meta charset="utf8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style></head><body>
 <title>J1 試合予測ラボ</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700;900&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <style>
 /* Layout: スタジアムの電光掲示板を意識した一列カード + 詳細シート。数字は等幅で揃える */
 :root{
@@ -136,6 +136,14 @@ table.heat th{white-space:normal;min-width:4.4em;vertical-align:bottom}
 .scores>div{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px;text-align:center}
 .scores .s{font-family:var(--f-num);font-weight:600;font-size:17px}
 .scores .p{font-family:var(--f-num);font-size:11px;color:var(--muted)}
+.scoreblock{display:grid;gap:8px}
+.byc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.byc-col{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 6px;display:grid;gap:2px;min-width:0}
+.byc-col .k{font-size:11px;font-weight:700;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.byc-col.h .k{color:var(--home)} .byc-col.d .k{color:var(--draw)} .byc-col.a .k{color:var(--away)}
+.byc-row{display:flex;justify-content:space-between;align-items:baseline;gap:4px;padding:2px 4px;border-radius:4px;font-size:15px;font-weight:600}
+.byc-row .p{font-size:11px;font-weight:400;color:var(--muted)}
+.byc-row.on{background:var(--sunk);outline:1.5px solid var(--accent)}
 .scores>div:first-child{border-color:var(--accent)}
 .fac{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 4.6em;gap:4px 10px;align-items:center;font-size:13px}
 .fac .nm{min-width:0}
@@ -169,13 +177,13 @@ svg text{fill:var(--muted);font-family:var(--f-num);font-size:10px}
 
 <main class="wrap">
   <section class="view" id="view-predict"></section>
-  <section class="view" id="view-factors" hidden=""></section>
-  <section class="view" id="view-data" hidden=""></section>
-  <section class="view" id="view-config" hidden=""></section>
+  <section class="view" id="view-factors" hidden></section>
+  <section class="view" id="view-data" hidden></section>
+  <section class="view" id="view-config" hidden></section>
 </main>
 <div id="sheetRoot"></div>
 
-<script data-keep="">
+<script data-keep>
 'use strict';
 /* ======================================================================
    J1 試合予測ラボ
@@ -635,36 +643,58 @@ function fitModel(rows) {
   const Mf = trainHier(S, y, w, LAM, taus.map(t => 1 / (swa * t * t)), Mh, 300);
   const cover = FEATS.map((f, j) => tr.filter(r => r.x.vec[j] != null && isFinite(r.x.vec[j])).length / tr.length);
   const games = {}; tr.forEach(r => { games[r.m.homeId] = (games[r.m.homeId] || 0) + 1; games[r.m.awayId] = (games[r.m.awayId] || 0) + 1; });
-  return { W: Mf.W, U: Mf.U, norm: ctx.norm, snorm: ctx.snorm, met, metShared, base, imp, gimp, taus, tau0: best.tau, lam: LAM, games, calib: bins.filter(b => b.n >= 5).map(b => ({ p: b.p / b.n, o: b.o / b.n, n: b.n })), nTrain: cut, nVal: tr.length - cut, nAll: tr.length, cover, trainedAt: Date.now() };
+  return { W: Mf.W, U: Mf.U, norm: ctx.norm, snorm: ctx.snorm, met, metShared, base, imp, gimp, taus, tau0: best.tau, lam: LAM, games, calib: bins.filter(b => b.n >= 5).map(b => ({ p: b.p / b.n, o: b.o / b.n, n: b.n })), nTrain: cut, nVal: tr.length - cut, nAll: tr.length, cover, rho: estimateRho(tr), trainedAt: Date.now() };
 }
 // チームのずれ u を「平均的な試合での (勝率 − 敗率) の変化」[pt] に換算
 function teamEffectPt(M, u) { const F = M.W[0].length - 1; const b = M.W.map(r => r[F]); const p0 = softmax3(b), p = softmax3([b[0] + u, b[1], b[2] - u]); return ((p[0] - p[2]) - (p0[0] - p0[2])) * 100; }
 function pois(k, l) { let p = Math.exp(-l); for (let i = 1; i <= k; i++) p *= l / i; return p; }
-function scoreMatrix(lh, la, mx = 7) { const M = []; for (let i = 0; i <= mx; i++) { M.push([]); for (let j = 0; j <= mx; j++) M[i].push(pois(i, lh) * pois(j, la)); } return M; }
+// Dixon-Coles 補正: 0-0・1-0・0-1・1-1 の出やすさを ρ で調整（ρ<0 で 0-0 と 1-1 が増え、1-0 と 0-1 が減る）
+function dcTau(i, j, lh, la, rho) { if (!rho || i > 1 || j > 1) return 1; if (i === 0 && j === 0) return 1 - lh * la * rho; if (i === 0) return 1 + lh * rho; if (j === 0) return 1 + la * rho; return 1 - rho; }
+function scoreMatrix(lh, la, mx = 7, rho = 0) { const M = []; for (let i = 0; i <= mx; i++) { M.push([]); for (let j = 0; j <= mx; j++) M[i].push(pois(i, lh) * pois(j, la) * Math.max(0, dcTau(i, j, lh, la, rho))); } return M; }
+// ρ の最尤推定（各試合の試合前の期待得点を所与として、実際のスコアから。ポアソン部分は ρ に依存しないので補正項だけで比較できる）
+function estimateRho(rows) {
+  let best = 0, bestLL = -Infinity;
+  for (let k = -25; k <= 10; k++) { const r = k / 100; let ll = 0, ok = true; for (const x of rows) { const t = dcTau(x.m.hg, x.m.ag, x.lam[0], x.lam[1], r); if (t <= 0) { ok = false; break; } ll += Math.log(t); } if (ok && ll > bestLL) { bestLL = ll; best = r; } }
+  return best;
+}
+// 合計の期待得点は保ったまま、ホーム/アウェイへの配分を「(ホーム勝率 − アウェイ勝率)」がロジスティック回帰と一致するように二分探索で決める
+function fitSplit(total, probs, rho) {
+  const target = probs[0] - probs[2]; let lo = 0.03, hi = 0.97;
+  const diff = sh => { const o = outcomeOf(scoreMatrix(total * sh, total * (1 - sh), 7, rho)); const t = o[0] + o[1] + o[2]; return (o[0] - o[2]) / t; };
+  for (let k = 0; k < 26; k++) { const mid = (lo + hi) / 2; if (diff(mid) < target) lo = mid; else hi = mid; }
+  const sh = (lo + hi) / 2; return [total * sh, total * (1 - sh)];
+}
+function topByClass(cells, n = 3) { return [0, 1, 2].map(c => cells.filter(x => cls(x.h, x.a) === c).sort((a, b) => b.p - a.p).slice(0, n)); }
+function pickOf(probs, byClass) { const c = probs.indexOf(Math.max(...probs)); return byClass[c][0] || null; }
 const cls = (i, j) => i > j ? 0 : i === j ? 1 : 2;
 function outcomeOf(M) { const s = [0, 0, 0]; M.forEach((r, i) => r.forEach((v, j) => s[cls(i, j)] += v)); return s; }
 function topScores(cells, n = 6) { return cells.slice().sort((a, b) => b.p - a.p).slice(0, n); }
 
-// 試合前予測: ロジスティック回帰で勝敗確率、ポアソンでスコア分布（勝敗確率に合わせて再配分）
+// 試合前予測: 勝敗確率はロジスティック回帰（階層モデル）。スコア分布は Dixon-Coles 補正付きポアソンで、
+// 合計得点はチームの攻守から、ホーム/アウェイの配分は勝敗確率に合わせて決め、最後に引分の比率だけ微調整する
 function predictPre(row) {
   const Mo = App.model; if (!Mo) return null;
-  const s = sampleOf(row, Mo); const probs = probsOf(Mo, s);
-  const SM = scoreMatrix(row.lam[0], row.lam[1]); const oc = outcomeOf(SM);
+  const s = sampleOf(row, Mo); const probs = probsOf(Mo, s); const rho = Mo.rho || 0;
+  const lam = fitSplit(Math.max(0.6, row.lam[0] + row.lam[1]), probs, rho);
+  const SM = scoreMatrix(lam[0], lam[1], 7, rho); const oc = outcomeOf(SM);
   const cells = []; SM.forEach((r, i) => r.forEach((v, j) => cells.push({ h: i, a: j, p: oc[cls(i, j)] > 0 ? v * probs[cls(i, j)] / oc[cls(i, j)] : 0 })));
-  return { probs, lam: row.lam, s, cells, top: topScores(cells), row };
+  const byClass = topByClass(cells);
+  return { probs, lam, lamRaw: row.lam, rho, s, cells, top: topScores(cells), byClass, pick: pickOf(probs, byClass), row };
 }
 // ライブ予測: 現スコア + 残り時間の得点をポアソンで。退場・枠内シュートの偏りで補正し、序盤ほど試合前モデルに寄せる
 function predictLive(pre, s) {
   const minute = s.status === 'HT' ? 45 : (s.minute || 0); const remain = clamp((94 - minute) / 94, 0, 1);
   let mh = Math.pow(0.72, s.redH || 0) * Math.pow(1.18, s.redA || 0), ma = Math.pow(0.72, s.redA || 0) * Math.pow(1.18, s.redH || 0);
   if (minute >= 15 && s.sotH != null && s.sotA != null && s.sotH + s.sotA >= 3) { const sh = s.sotH / (s.sotH + s.sotA); mh *= 1 + 0.5 * (sh - .5); ma *= 1 + 0.5 * (.5 - sh); }
-  const R = scoreMatrix(pre.lam[0] * remain * mh, pre.lam[1] * remain * ma, 8);
-  const pp = outcomeOf(scoreMatrix(pre.lam[0], pre.lam[1])); const adj = [0, 1, 2].map(c => Math.pow(pre.probs[c] / Math.max(pp[c], 1e-6), remain));
+  const rho = pre.rho ?? App.model?.rho ?? 0;
+  const R = scoreMatrix(pre.lam[0] * remain * mh, pre.lam[1] * remain * ma, 8, rho * remain);
+  const pp = outcomeOf(scoreMatrix(pre.lam[0], pre.lam[1], 7, rho)); const adj = [0, 1, 2].map(c => Math.pow(pre.probs[c] / Math.max(pp[c], 1e-6), remain));
   const map = {}; R.forEach((r, i) => r.forEach((v, j) => { const H = s.hg + i, A = s.ag + j, k = H + '-' + A; map[k] = (map[k] || 0) + v * adj[cls(H, A)]; }));
   const tot = Object.values(map).reduce((a, b) => a + b, 0);
   const cells = Object.entries(map).map(([k, v]) => { const [h, a] = k.split('-').map(Number); return { h, a, p: v / tot }; });
   const probs = [0, 0, 0]; cells.forEach(c => probs[cls(c.h, c.a)] += c.p);
-  return { probs, cells, top: topScores(cells), remain };
+  const byClass = topByClass(cells);
+  return { probs, cells, top: topScores(cells), byClass, pick: pickOf(probs, byClass), remain };
 }
 function snapOf(m) { return { status: m.status, minute: m.minute, hg: m.hg ?? 0, ag: m.ag ?? 0, redH: m.cards?.home?.r || 0, redA: m.cards?.away?.r || 0, sotH: m.stats?.home?.sot, sotA: m.stats?.away?.sot }; }
 // 各要素の寄与 = その要素を外したときとの確率差。リーグ共通分（値を平均に）とチーム固有分（ずれ u を0に）を分けて出す
@@ -684,9 +714,9 @@ function rps(p, y) { const o = [0, 0, 0]; o[y] = 1; return 0.5 * ((p[0] - o[0]) 
 function scoreOf(p, y) { return { ll: -Math.log(Math.max(p[y], 1e-9)), rps: rps(p, y), brier: p.reduce((t, v, c) => t + (v - (c === y ? 1 : 0)) ** 2, 0), hit: p.indexOf(Math.max(...p)) === y }; }
 function baseProbs() { const lg = App.feat?.lg; if (!lg || lg.n < 30) return [0.43, 0.25, 0.32]; const H = lg.home / lg.n, D = lg.draw / lg.n; return [H, D, 1 - H - D]; }
 function freezeEntry(m, pre) {
-  return { at: Date.now(), ko: m.ko, probs: pre.probs, lam: pre.lam, top: pre.top.slice(0, 6), base: baseProbs(), hl: m.hlPre || null,
+  return { at: Date.now(), ko: m.ko, probs: pre.probs, lam: pre.lam, lamRaw: pre.lamRaw, rho: pre.rho, top: pre.top.slice(0, 6), byClass: pre.byClass, pick: pre.pick, base: baseProbs(), hl: m.hlPre || null,
     modelAt: App.model?.trainedAt || null, nTrain: App.model?.nAll || 0, hasLineup: !!(m.lineup?.home && m.lineup?.away), hasWeather: !!m.weather, referee: m.referee || null,
-    contrib: contributions(pre).map(c => ({ key: c.key, name: c.name, valTxt: c.key === 'home' ? '' : c.hasVal && c.raw != null && isFinite(c.raw) ? c.fmt(c.raw) : 'データなし', sh: { dH: c.sh.dH }, tm: c.tm ? { dH: c.tm.dH } : null, dH: c.dH, dD: c.dD, dA: c.dA })) };
+    contrib: contributions(pre).map(c => ({ key: c.key, name: c.name, valTxt: c.key === 'home' ? '' : c.hasVal && c.raw != null && isFinite(c.raw) ? c.fmt(c.raw) : 'データなし', sh: { dH: c.sh.dH, dA: c.sh.dA }, tm: c.tm ? { dH: c.tm.dH, dA: c.tm.dA } : null, dH: c.dH, dD: c.dD, dA: c.dA })) };
 }
 function updatePredLog(now) {
   if (!App.model) return; const L = App.store.predLog = App.store.predLog || {};
@@ -697,7 +727,7 @@ function updatePredLog(now) {
   }
   for (const [id, e] of Object.entries(L)) {
     const m = App.store.matches[id]; if (!m || e.graded || m.status !== 'FT' || m.hg == null) continue;
-    const y = cls(m.hg, m.ag); e.graded = { y, hg: m.hg, ag: m.ag, model: scoreOf(e.probs, y), base: scoreOf(e.base, y), hl: e.hl ? scoreOf(e.hl, y) : null, exact: e.top[0] && e.top[0].h === m.hg && e.top[0].a === m.ag, top3: e.top.slice(0, 3).some(t => t.h === m.hg && t.a === m.ag) };
+    const y = cls(m.hg, m.ag); e.graded = { y, hg: m.hg, ag: m.ag, model: scoreOf(e.probs, y), base: scoreOf(e.base, y), hl: e.hl ? scoreOf(e.hl, y) : null, exact: !!(e.pick || e.top[0]) && (e.pick || e.top[0]).h === m.hg && (e.pick || e.top[0]).a === m.ag, exactMode: !!e.top[0] && e.top[0].h === m.hg && e.top[0].a === m.ag, top3: e.top.slice(0, 6).some(t => t.h === m.hg && t.a === m.ag) };
   }
 }
 // キックオフから試合終了（またはキックオフ後130分）までの試合があるか
@@ -705,7 +735,7 @@ function inMatchWindow(now) { return Object.values(App.store.matches).some(m => 
 function currentPrediction(m) {
   const row = App.rowById[m.id]; const lg = App.store.predLog?.[m.id]; const started = m.status !== 'NS' || (m.ko && m.ko <= Date.now());
   let pre = row ? predictPre(row) : null;
-  if (lg && started) pre = { ...(pre || {}), probs: lg.probs, lam: lg.lam, top: lg.top, frozen: lg };
+  if (lg && started) pre = { ...(pre || {}), probs: lg.probs, lam: lg.lam, rho: lg.rho ?? 0, top: lg.top, byClass: lg.byClass || null, pick: lg.pick || null, cells: null, frozen: lg };
   if (!pre) return null;
   if ((m.status === 'LIVE' || m.status === 'HT' || m.status === 'FT') && m.hg != null) { const lv = predictLive(pre, snapOf(m)); return { pre, now: lv, live: true }; }
   return { pre, now: pre, live: false };
@@ -873,7 +903,9 @@ function matchCard(m) {
   const scoreEl = m.hg != null && m.status !== 'NS' ? h('div', { class: 'score' }, `${m.hg} - ${m.ag}`) : h('div', { class: 'score pending' }, 'vs');
   const foot = [];
   if (pr) {
-    const t = (ft ? pr.pre : pr.now).top[0]; foot.push(h('span', null, (live ? '最終スコア予測 ' : ft ? '試合前の最有力 ' : '最有力 '), h('b', { class: 'num' }, `${t.h}-${t.a}`), ` (${pct(t.p, 1)})`));
+    const SP = ft ? pr.pre : pr.now; const pk = SP.pick || SP.top[0], mode = SP.top[0];
+    foot.push(h('span', null, (live ? '最終スコア予測 ' : ft ? '試合前の予測スコア ' : '予測スコア '), h('b', { class: 'num' }, `${pk.h}-${pk.a}`), ` (${pct(pk.p, 1)})`));
+    if (mode && (mode.h !== pk.h || mode.a !== pk.a)) foot.push(h('span', null, '単独最多 ', h('b', { class: 'num' }, `${mode.h}-${mode.a}`), ` (${pct(mode.p, 1)})`));
     if (!pr.live && pr.pre.s) { const tf = topFactor(pr.pre); if (tf) foot.push(h('span', null, '主因 ', h('b', null, tf))); }
     if (m.status === 'NS' && App.store.predLog?.[m.id]) foot.push(h('span', null, '記録中（キックオフで固定）'));
     if (m.status === 'FT') { const pick = pr.pre.probs.indexOf(Math.max(...pr.pre.probs)); const act = cls(m.hg, m.ag); const rec = !!pr.pre.frozen; foot.push(h('span', { class: pick === act ? 'hit' : 'miss' }, (pick === act ? '的中' : '外れ') + (rec ? '（キックオフ時の記録）' : '（参考: 現モデルで後から判定）'))); }
@@ -918,6 +950,18 @@ function timelineSvg(m, pre) {
   pts.forEach((p, i) => { g.append(sv('text', { x: x(i), y: H - 18, 'text-anchor': 'middle' }, p.label)); if (p.score) g.append(sv('text', { x: x(i), y: H - 5, 'text-anchor': 'middle' }, p.score)); });
   return g;
 }
+const OUT_LABEL = ['ホーム勝', '引分', 'アウェイ勝'];
+function scoreBlock(P) {
+  const byClass = P.byClass || (P.cells ? topByClass(P.cells) : null); const pk = P.pick || P.top[0], mode = P.top[0];
+  const wrap = h('div', { class: 'scoreblock' });
+  wrap.append(h('div', { class: 'sub' }, '予測スコア ', h('b', { class: 'num' }, `${pk.h}-${pk.a}`), `（最も確率の高い「${OUT_LABEL[cls(pk.h, pk.a)]}」の中で最有力・${pct(pk.p, 1)}）`,
+    mode && (mode.h !== pk.h || mode.a !== pk.a) ? `。単独で最も確率が高いスコアは ${mode.h}-${mode.a}（${pct(mode.p, 1)}）。引分は少数のスコアに確率が集中するため、こうした差が出ます。` : ''));
+  if (byClass) wrap.append(h('div', { class: 'byc' }, [['h', 0], ['d', 1], ['a', 2]].map(([c, i]) => h('div', { class: 'byc-col ' + c },
+    h('div', { class: 'k' }, `${OUT_LABEL[i]} ${pct(P.probs[i])}`),
+    byClass[i].map(x => h('div', { class: 'byc-row' + (x.h === pk.h && x.a === pk.a ? ' on' : '') }, h('span', { class: 'num' }, `${x.h}-${x.a}`), h('span', { class: 'num p' }, pct(x.p, 1))))))));
+  else wrap.append(h('div', { class: 'scores' }, P.top.map(x => h('div', null, h('div', { class: 's' }, `${x.h}-${x.a}`), h('div', { class: 'p' }, pct(x.p, 1))))));
+  return wrap;
+}
 function openDetail(id) { App.openId = id; renderSheet(); }
 function closeDetail() { App.openId = null; renderSheet(); }
 function renderSheet() {
@@ -931,9 +975,9 @@ function renderSheet() {
     sheet.append(h('div', { class: 'panel' },
       h('h3', null, live && m.status !== 'FT' ? `現在の予測（${m.live?.at(-1)?.label || ''}時点）` : m.status === 'FT' ? (pr.pre.frozen ? 'キックオフ時に固定した予測' : '試合前の予測（記録なし・現モデルで再計算）') : '試合結果の予測'),
       h('div', { class: 'big3' }, [['h', 'ホーム勝利'], ['d', '引き分け'], ['a', 'アウェイ勝利']].map(([c, l], i) => h('div', { class: c }, h('div', { class: 'k' }, l), h('div', { class: 'v' }, pct((m.status === 'FT' ? pr.pre : P).probs[i], 1))))),
-      h('div', { class: 'sub' }, `期待得点 ${pr.pre.lam[0].toFixed(2)} – ${pr.pre.lam[1].toFixed(2)}（ポアソン得点モデル）`),
-      h('h3', null, m.status === 'FT' ? '試合前のスコア予測' : 'スコア予測（上位6）'),
-      h('div', { class: 'scores' }, (m.status === 'FT' ? pr.pre.top : P.top).map(s => h('div', null, h('div', { class: 's' }, `${s.h}-${s.a}`), h('div', { class: 'p' }, pct(s.p, 1))))),
+      h('div', { class: 'sub' }, `期待得点 ${pr.pre.lam[0].toFixed(2)} – ${pr.pre.lam[1].toFixed(2)}（合計は両チームの攻守から、配分は勝敗確率に合わせて調整。低得点補正 ρ = ${(pr.pre.rho ?? 0).toFixed(2)}）`),
+      h('h3', null, m.status === 'FT' ? '試合前のスコア予測' : 'スコア予測（勝敗別の上位3）'),
+      scoreBlock(m.status === 'FT' ? pr.pre : P),
       m.hlPre || m.hlLive ? h('div', { class: 'sub' }, `参考: Highlightly自身の予測 ${m.hlLive ? '（ライブ）' : '（試合前）'} H ${pct((m.hlLive || m.hlPre)[0])} / D ${pct((m.hlLive || m.hlPre)[1])} / A ${pct((m.hlLive || m.hlPre)[2])}`) : null));
     if (m.live?.length || live) sheet.append(h('div', { class: 'panel' }, h('h3', null, '更新ごとの確率推移'), h('div', { class: 'legend' }, h('span', null, h('i', { style: 'background:var(--home)' }), 'ホーム勝利'), h('span', null, h('i', { style: 'background:var(--draw)' }), '引き分け'), h('span', null, h('i', { style: 'background:var(--away)' }), 'アウェイ勝利')), timelineSvg(m, pr.pre),
       h('div', { class: 'sub' }, 'ライブ補正: 現スコア + 残り時間の得点期待値（退場者・枠内シュートの偏りを反映）。序盤ほど試合前モデルの比重が大きい。')));
@@ -943,16 +987,16 @@ function renderSheet() {
     const maxD = Math.max(0.02, ...cs.map(c => Math.abs(c.dH - c.dA)));
     const facPanel = h('div', { class: 'panel' }, h('h3', null, 'この試合の予測に効いている要素'),
       fz ? h('div', { class: 'sub' }, `キックオフ ${Math.max(0, Math.round((fz.ko - fz.at) / MIN))} 分前に固定した予測の内訳（スタメン${fz.hasLineup ? 'あり' : 'なし'}・天候${fz.hasWeather ? 'あり' : 'なし'}・${fz.nTrain}試合で学習したモデル）。`) : null,
-      h('div', { class: 'sub' }, 'バーは「その要素が無かった場合」と比べた (ホーム勝率 − アウェイ勝率) の変化。右がホーム寄り、左がアウェイ寄り。右端の数字はホーム勝率の増減。内訳の「共通」はJ1全体の重みによる分、「チーム」はこの2チーム固有のずれによる分。'));
+      h('div', { class: 'sub' }, 'バーは「その要素が無かった場合」と比べた (ホーム勝率 − アウェイ勝率) の変化。右がホーム寄り、左がアウェイ寄り。右端の数字はその変化量（pt）。バーにカーソルを合わせると引分への影響も表示。内訳の「共通」はJ1全体の重みによる分、「チーム」はこの2チーム固有のずれによる分。'));
     const grid = h('div', { class: 'fac' });
     const shown = App.showAllFac ? cs : cs.slice(0, 8);
     shown.forEach(c => {
       const raw = c.raw; const v = c.dH - c.dA; const w = Math.abs(v) / maxD * 50;
       const valTxt = c.valTxt ?? (c.key === 'home' ? '' : c.hasVal && raw != null && isFinite(raw) ? c.fmt(raw) : 'データなし');
-      const split = c.tm ? `共通 ${sgn(c.sh.dH * 100, 1)} / チーム ${sgn(c.tm.dH * 100, 1)}` : '';
+      const split = c.tm ? `共通 ${sgn((c.sh.dH - (c.sh.dA ?? 0)) * 100, 1)} / チーム ${sgn((c.tm.dH - (c.tm.dA ?? 0)) * 100, 1)}` : '';
       grid.append(h('div', { class: 'nm' }, c.name, h('small', null, [valTxt, split].filter(Boolean).join('・'))),
         h('div', { class: 'div', title: `引き分け ${sgn(c.dD * 100, 1)}pt` }, h('i', { style: `background:${v >= 0 ? 'var(--home)' : 'var(--away)'};${v >= 0 ? 'left:50%' : 'right:50%'};width:${w}%` })),
-        h('div', { class: 'dv', style: `color:${c.dH >= 0 ? 'var(--home)' : 'var(--away)'}` }, sgn(c.dH * 100, 1)));
+        h('div', { class: 'dv', style: `color:${v >= 0 ? 'var(--home)' : 'var(--away)'}` }, sgn(v * 100, 1)));
     });
     facPanel.append(grid);
     facPanel.append(h('button', { class: 'linkbtn', onclick: () => { App.showAllFac = !App.showAllFac; renderSheet(); } }, App.showAllFac ? '上位8件だけ表示' : `全${cs.length}要素を表示`));
@@ -987,14 +1031,14 @@ function predLogPanel() {
       h('div', { class: 'tile' }, h('div', { class: 'k' }, '的中率'), h('div', { class: 'v' }, pct(mean(g, 'model', 'hit'), 1)), h('div', { class: 'c' }, `勝敗比率のみ: ${pct(mean(g, 'base', 'hit'), 1)}`)),
       h('div', { class: 'tile' }, h('div', { class: 'k' }, 'RPS（小さいほど良い）'), h('div', { class: 'v' }, fmt(mean(g, 'model', 'rps'))), h('div', { class: 'c' }, `勝敗比率のみ: ${fmt(mean(g, 'base', 'rps'))}`)),
       h('div', { class: 'tile' }, h('div', { class: 'k' }, '対数損失'), h('div', { class: 'v' }, fmt(mean(g, 'model', 'll'))), h('div', { class: 'c' }, `勝敗比率のみ: ${fmt(mean(g, 'base', 'll'))}`)),
-      h('div', { class: 'tile' }, h('div', { class: 'k' }, 'スコア的中（最有力 / 上位3）'), h('div', { class: 'v' }, pct(avg(g.map(x => x.e.graded.exact ? 1 : 0)), 0)), h('div', { class: 'c' }, `上位3に含む: ${pct(avg(g.map(x => x.e.graded.top3 ? 1 : 0)), 0)}`))));
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '予測スコア的中'), h('div', { class: 'v' }, pct(avg(g.map(x => x.e.graded.exact ? 1 : 0)), 0)), h('div', { class: 'c' }, `単独最多スコア: ${pct(avg(g.map(x => x.e.graded.exactMode ? 1 : 0)), 0)}・上位6に含む: ${pct(avg(g.map(x => x.e.graded.top3 ? 1 : 0)), 0)}`))));
     if (gh.length) panel.append(h('div', { class: 'sub' }, `Highlightly自身の試合前予測との比較（両方ある ${gh.length} 試合）: RPS このモデル ${fmt(mean(gh, 'model', 'rps'))} / Highlightly ${fmt(mean(gh, 'hl', 'rps'))}、的中率 ${pct(mean(gh, 'model', 'hit'), 1)} / ${pct(mean(gh, 'hl', 'hit'), 1)}`));
   }
   if (L.length) {
     const lab = ['H', 'D', 'A'];
     panel.append(h('div', { class: 'tscroll' }, h('table', null,
-      h('thead', null, h('tr', null, h('th', null, '日付'), h('th', null, '対戦'), h('th', { class: 'num' }, 'H / D / A'), h('th', null, '最有力'), h('th', null, '結果'), h('th', { class: 'num' }, 'RPS'))),
-      h('tbody', null, L.slice(0, 30).map(({ e, m }) => { const gr = e.graded; return h('tr', null, h('td', { class: 'num' }, `${fmtDate(e.ko)} ${fmtTime(e.ko)}`), h('td', null, `${m.homeName} – ${m.awayName}`), h('td', { class: 'num' }, e.probs.map(p => pct(p)).join(' / ')), h('td', { class: 'num' }, e.top[0] ? `${e.top[0].h}-${e.top[0].a}` : '—'), h('td', { class: gr ? (gr.model.hit ? 'hit' : 'miss') : '' }, gr ? `${gr.hg}-${gr.ag}（${lab[gr.y]}）` : '未'), h('td', { class: 'num' }, gr ? gr.model.rps.toFixed(3) : '—')); })))));
+      h('thead', null, h('tr', null, h('th', null, '日付'), h('th', null, '対戦'), h('th', { class: 'num' }, 'H / D / A'), h('th', null, '予測スコア'), h('th', null, '結果'), h('th', { class: 'num' }, 'RPS'))),
+      h('tbody', null, L.slice(0, 30).map(({ e, m }) => { const gr = e.graded; return h('tr', null, h('td', { class: 'num' }, `${fmtDate(e.ko)} ${fmtTime(e.ko)}`), h('td', null, `${m.homeName} – ${m.awayName}`), h('td', { class: 'num' }, e.probs.map(p => pct(p)).join(' / ')), h('td', { class: 'num' }, (e.pick || e.top[0]) ? `${(e.pick || e.top[0]).h}-${(e.pick || e.top[0]).a}` : '—'), h('td', { class: gr ? (gr.model.hit ? 'hit' : 'miss') : '' }, gr ? `${gr.hg}-${gr.ag}（${lab[gr.y]}）` : '未'), h('td', { class: 'num' }, gr ? gr.model.rps.toFixed(3) : '—')); })))));
     const msg = h('div', { class: 'msg' });
     panel.append(h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => saveFile(`j1-predictions-${jstDay(Date.now())}.csv`, predLogCsv(), msg) }, '予測ログをCSVで書き出す')), msg);
   }
@@ -1002,15 +1046,15 @@ function predLogPanel() {
 }
 function predLogCsv() {
   const q = v => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  const head = ['match_id', 'kickoff_jst', 'season', 'round', 'home', 'away', 'logged_min_before_ko', 'p_home', 'p_draw', 'p_away', 'xg_home', 'xg_away', 'top_score', 'top_score_p', 'base_home', 'base_draw', 'base_away', 'hl_home', 'hl_draw', 'hl_away', 'has_lineup', 'has_weather', 'referee', 'model_n_train', 'result', 'home_goals', 'away_goals', 'hit', 'log_loss', 'rps', 'brier', 'exact_score', 'in_top3'];
-  const rows = Object.entries(App.store.predLog || {}).map(([id, e]) => { const m = App.store.matches[id] || {}; const g = e.graded; return [id, `${jstDay(e.ko)} ${fmtTime(e.ko)}`, m.season, m.round, m.homeName, m.awayName, Math.round((e.ko - e.at) / MIN), ...e.probs.map(p => p.toFixed(4)), e.lam[0].toFixed(3), e.lam[1].toFixed(3), e.top[0] ? `${e.top[0].h}-${e.top[0].a}` : '', e.top[0] ? e.top[0].p.toFixed(4) : '', ...e.base.map(p => p.toFixed(4)), ...(e.hl ? e.hl.map(p => p.toFixed(4)) : ['', '', '']), e.hasLineup ? 1 : 0, e.hasWeather ? 1 : 0, e.referee, e.nTrain, g ? 'HDA'[g.y] : '', g?.hg, g?.ag, g ? (g.model.hit ? 1 : 0) : '', g ? g.model.ll.toFixed(4) : '', g ? g.model.rps.toFixed(4) : '', g ? g.model.brier.toFixed(4) : '', g ? (g.exact ? 1 : 0) : '', g ? (g.top3 ? 1 : 0) : '']; });
+  const head = ['match_id', 'kickoff_jst', 'season', 'round', 'home', 'away', 'logged_min_before_ko', 'p_home', 'p_draw', 'p_away', 'xg_home', 'xg_away', 'pred_score', 'pred_score_p', 'mode_score', 'mode_score_p', 'dc_rho', 'base_home', 'base_draw', 'base_away', 'hl_home', 'hl_draw', 'hl_away', 'has_lineup', 'has_weather', 'referee', 'model_n_train', 'result', 'home_goals', 'away_goals', 'hit', 'log_loss', 'rps', 'brier', 'exact_score', 'exact_mode', 'in_top6'];
+  const rows = Object.entries(App.store.predLog || {}).map(([id, e]) => { const m = App.store.matches[id] || {}; const g = e.graded; return [id, `${jstDay(e.ko)} ${fmtTime(e.ko)}`, m.season, m.round, m.homeName, m.awayName, Math.round((e.ko - e.at) / MIN), ...e.probs.map(p => p.toFixed(4)), e.lam[0].toFixed(3), e.lam[1].toFixed(3), (e.pick || e.top[0]) ? `${(e.pick || e.top[0]).h}-${(e.pick || e.top[0]).a}` : '', (e.pick || e.top[0]) ? (e.pick || e.top[0]).p.toFixed(4) : '', e.top[0] ? `${e.top[0].h}-${e.top[0].a}` : '', e.top[0] ? e.top[0].p.toFixed(4) : '', e.rho ?? '', ...e.base.map(p => p.toFixed(4)), ...(e.hl ? e.hl.map(p => p.toFixed(4)) : ['', '', '']), e.hasLineup ? 1 : 0, e.hasWeather ? 1 : 0, e.referee, e.nTrain, g ? 'HDA'[g.y] : '', g?.hg, g?.ag, g ? (g.model.hit ? 1 : 0) : '', g ? g.model.ll.toFixed(4) : '', g ? g.model.rps.toFixed(4) : '', g ? g.model.brier.toFixed(4) : '', g ? (g.exact ? 1 : 0) : '', g ? (g.exactMode ? 1 : 0) : '', g ? (g.top3 ? 1 : 0) : '']; });
   return [head, ...rows].map(r => r.map(q).join(',')).join('\n');
 }
 function renderFactors() {
   const el = $('#view-factors'); el.replaceChildren(); const M = App.model;
   el.append(predLogPanel());
   if (!M) { el.append(h('div', { class: 'empty' }, '学習に使える試合が60試合未満です。データ収集が進むと、ここに要因の影響度が表示されます。')); return; }
-  el.append(h('div', { class: 'panel' }, h('h2', null, '検証成績'), h('div', { class: 'sub' }, `時系列で古い${M.nTrain}試合で学習し、新しい${M.nVal}試合で検証（未来の情報は使わない）。予測は全${M.nAll}試合で学習し直した階層モデル。`),
+  el.append(h('div', { class: 'panel' }, h('h2', null, '検証成績'), h('div', { class: 'sub' }, `時系列で古い${M.nTrain}試合で学習し、新しい${M.nVal}試合で検証（未来の情報は使わない）。予測は全${M.nAll}試合で学習し直した階層モデル。スコア分布の低得点補正（Dixon-Coles）ρ = ${(M.rho ?? 0).toFixed(2)}（負なら 0-0・1-1 が増える）。`),
     h('div', { class: 'tiles' },
       h('div', { class: 'tile' }, h('div', { class: 'k' }, '的中率'), h('div', { class: 'v' }, pct(M.met.acc, 1)), h('div', { class: 'c' }, `常にホーム勝利と予想: ${pct(M.base.acc, 1)}`)),
       h('div', { class: 'tile' }, h('div', { class: 'k' }, '対数損失（小さいほど良い）'), h('div', { class: 'v' }, M.met.ll.toFixed(3)), h('div', { class: 'c' }, `過去の勝敗比率のみ: ${M.base.ll.toFixed(3)}`)),
@@ -1174,4 +1218,6 @@ async function boot() {
 window.addEventListener('hashchange', route);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && App.openId) closeDetail(); });
 route(); boot();
-</script></body></html>
+</script>
+
+</body></html>
