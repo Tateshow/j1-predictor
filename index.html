@@ -721,16 +721,28 @@ function freezeEntry(m, pre) {
     modelAt: App.model?.trainedAt || null, nTrain: App.model?.nAll || 0, hasLineup: !!(m.lineup?.home && m.lineup?.away), hasWeather: !!m.weather, referee: m.referee || null,
     contrib: contributions(pre).map(c => ({ key: c.key, name: c.name, valTxt: c.key === 'home' ? '' : c.hasVal && c.raw != null && isFinite(c.raw) ? c.fmt(c.raw) : 'データなし', sh: { dH: c.sh.dH, dA: c.sh.dA }, tm: c.tm ? { dH: c.tm.dH, dA: c.tm.dA } : null, dH: c.dH, dD: c.dD, dA: c.dA })) };
 }
+/* 時点別の予測（snaps）: 情報が増えるごとに予測がどれだけ良くなるかを比べるため、3時点の予測を残す
+   d1 = キックオフ12時間以上前の最後の予測 / am = スタメンが入る前の最後の予測 / ko = キックオフ直前（答え合わせの基準） */
+const SNAP_KEYS = ['d1', 'am', 'ko'];
+const SNAP_LABEL = { d1: '12時間前', am: 'スタメン発表前', ko: 'キックオフ直前' };
+const SNAP_FROM = 48 * 3600e3, SNAP_D1 = 12 * 3600e3;
+function snapPoint(m, pre) { return { at: Date.now(), probs: pre.probs, lam: pre.lam, pick: pre.pick, hasLineup: !!(m.lineup?.home && m.lineup?.away), hasWeather: !!m.weather, nTrain: App.model?.nAll || 0 }; }
 function updatePredLog(now) {
   if (!App.model) return; const L = App.store.predLog = App.store.predLog || {};
   for (const m of Object.values(App.store.matches)) {
-    if (!m.ko || m.status !== 'NS' || m.ko <= now || m.ko - now > LOG_WINDOW) continue;
+    if (!m.ko || m.status !== 'NS' || m.ko <= now || m.ko - now > SNAP_FROM) continue;
     const row = App.rowById[m.id]; if (!row) continue; const pre = predictPre(row); if (!pre) continue;
-    L[m.id] = freezeEntry(m, pre);
+    const left = m.ko - now, cur = L[m.id] || {}, snaps = { ...(cur.snaps || {}) }, sp = snapPoint(m, pre);
+    if (left >= SNAP_D1) snaps.d1 = sp; else if (!m.lineup?.home) snaps.am = sp;
+    if (left <= LOG_WINDOW) L[m.id] = { ...freezeEntry(m, pre), snaps: { ...snaps, ko: sp } };
+    else L[m.id] = { ...cur, ko: m.ko, snaps };
   }
   for (const [id, e] of Object.entries(L)) {
     const m = App.store.matches[id]; if (!m || e.graded || m.status !== 'FT' || m.hg == null) continue;
-    const y = cls(m.hg, m.ag); e.graded = { y, hg: m.hg, ag: m.ag, model: scoreOf(e.probs, y), base: scoreOf(e.base, y), hl: e.hl ? scoreOf(e.hl, y) : null, exact: !!(e.pick || e.top[0]) && (e.pick || e.top[0]).h === m.hg && (e.pick || e.top[0]).a === m.ag, exactMode: !!e.top[0] && e.top[0].h === m.hg && e.top[0].a === m.ag, top3: e.top.slice(0, 6).some(t => t.h === m.hg && t.a === m.ag) };
+    const y = cls(m.hg, m.ag);
+    const gs = {}; for (const [k, sp] of Object.entries(e.snaps || {})) gs[k] = { ...scoreOf(sp.probs, y), exact: !!sp.pick && sp.pick.h === m.hg && sp.pick.a === m.ag };
+    if (!e.probs) { e.graded = { y, hg: m.hg, ag: m.ag, snaps: gs, partial: true }; continue; }
+    e.graded = { y, hg: m.hg, ag: m.ag, snaps: gs, model: scoreOf(e.probs, y), base: scoreOf(e.base, y), hl: e.hl ? scoreOf(e.hl, y) : null, exact: !!(e.pick || e.top[0]) && (e.pick || e.top[0]).h === m.hg && (e.pick || e.top[0]).a === m.ag, exactMode: !!e.top[0] && e.top[0].h === m.hg && e.top[0].a === m.ag, top3: e.top.slice(0, 6).some(t => t.h === m.hg && t.a === m.ag) };
   }
 }
 // キックオフから試合終了（またはキックオフ後130分）までの試合があるか
@@ -738,7 +750,7 @@ function inMatchWindow(now) { return Object.values(App.store.matches).some(m => 
 function currentPrediction(m) {
   const row = App.rowById[m.id]; const lg = App.store.predLog?.[m.id]; const started = m.status !== 'NS' || (m.ko && m.ko <= Date.now());
   let pre = row ? predictPre(row) : null;
-  if (lg && started) pre = { ...(pre || {}), probs: lg.probs, lam: lg.lam, rho: lg.rho ?? 0, top: lg.top, byClass: lg.byClass || null, pick: lg.pick || null, cells: null, frozen: lg };
+  if (lg && lg.probs && started) pre = { ...(pre || {}), probs: lg.probs, lam: lg.lam, rho: lg.rho ?? 0, top: lg.top, byClass: lg.byClass || null, pick: lg.pick || null, cells: null, frozen: lg };
   if (!pre) return null;
   if ((m.status === 'LIVE' || m.status === 'HT' || m.status === 'FT') && m.hg != null) { const lv = predictLive(pre, snapOf(m)); return { pre, now: lv, live: true }; }
   return { pre, now: pre, live: false };
@@ -1044,20 +1056,21 @@ function renderSheet() {
 }
 
 function predLogPanel() {
-  const L = Object.entries(App.store.predLog || {}).map(([id, e]) => ({ id, e, m: App.store.matches[id] })).filter(x => x.m).sort((a, b) => b.e.ko - a.e.ko);
+  const L = Object.entries(App.store.predLog || {}).map(([id, e]) => ({ id, e, m: App.store.matches[id] })).filter(x => x.m && x.e.probs).sort((a, b) => b.e.ko - a.e.ko);
   const g = L.filter(x => x.e.graded); const n = g.length;
   const mean = (arr, k, f) => arr.length ? avg(arr.map(x => x.e.graded[k][f] === true ? 1 : x.e.graded[k][f] === false ? 0 : x.e.graded[k][f])) : NaN;
   const gh = g.filter(x => x.e.graded.hl);
   const fmt = (v, d = 3) => isFinite(v) ? v.toFixed(d) : '—';
   const panel = h('div', { class: 'panel' }, h('h2', null, '予測ログの成績'),
     h('div', { class: 'sub' }, `キックオフ前に固定して記録した予測だけで答え合わせした成績です（学習データに含まれる試合の後付け判定は除外）。記録 ${L.length} 試合・答え合わせ済み ${n} 試合。`));
-  if (!n) { panel.append(h('div', { class: 'sub' }, 'まだ答え合わせ済みの試合がありません。アプリを開いた状態でキックオフ3時間前〜キックオフを迎えた試合が記録されます。')); }
+  if (!n) { panel.append(h('div', { class: 'sub' }, 'まだ答え合わせ済みの試合がありません。サーバーが、キックオフ12時間以上前・スタメン発表前・キックオフ直前の3時点の予測を記録し、試合後に答え合わせします。')); }
   else {
     panel.append(h('div', { class: 'tiles' },
       h('div', { class: 'tile' }, h('div', { class: 'k' }, '的中率'), h('div', { class: 'v' }, pct(mean(g, 'model', 'hit'), 1)), h('div', { class: 'c' }, `勝敗比率のみ: ${pct(mean(g, 'base', 'hit'), 1)}`)),
       h('div', { class: 'tile' }, h('div', { class: 'k' }, 'RPS（小さいほど良い）'), h('div', { class: 'v' }, fmt(mean(g, 'model', 'rps'))), h('div', { class: 'c' }, `勝敗比率のみ: ${fmt(mean(g, 'base', 'rps'))}`)),
       h('div', { class: 'tile' }, h('div', { class: 'k' }, '対数損失'), h('div', { class: 'v' }, fmt(mean(g, 'model', 'll'))), h('div', { class: 'c' }, `勝敗比率のみ: ${fmt(mean(g, 'base', 'll'))}`)),
       h('div', { class: 'tile' }, h('div', { class: 'k' }, '予測スコア的中'), h('div', { class: 'v' }, pct(avg(g.map(x => x.e.graded.exact ? 1 : 0)), 0)), h('div', { class: 'c' }, `単独最多スコア: ${pct(avg(g.map(x => x.e.graded.exactMode ? 1 : 0)), 0)}・上位6に含む: ${pct(avg(g.map(x => x.e.graded.top3 ? 1 : 0)), 0)}`))));
+    panel.append(snapComparison());
     if (gh.length) panel.append(h('div', { class: 'sub' }, `Highlightly自身の試合前予測との比較（両方ある ${gh.length} 試合）: RPS このモデル ${fmt(mean(gh, 'model', 'rps'))} / Highlightly ${fmt(mean(gh, 'hl', 'rps'))}、的中率 ${pct(mean(gh, 'model', 'hit'), 1)} / ${pct(mean(gh, 'hl', 'hit'), 1)}`));
   }
   if (L.length) {
@@ -1070,10 +1083,25 @@ function predLogPanel() {
   }
   return panel;
 }
+// 時点別の比較: 3時点すべてそろった試合だけで比べる（試合の難しさの違いを除くため）
+function snapComparison() {
+  const S = Object.values(App.store.predLog || {}).filter(e => e.graded?.snaps);
+  const all = S.filter(e => SNAP_KEYS.every(k => e.graded.snaps[k]));
+  const wrap = h('div', null, h('h3', null, '時点別の比較'));
+  if (!all.length) { wrap.append(h('div', { class: 'sub' }, `3時点（${SNAP_KEYS.map(k => SNAP_LABEL[k]).join('・')}）の予測がそろった試合の答え合わせがたまると、情報が増えるごとに予測がどれだけ良くなるかを表示します。`)); return wrap; }
+  const mean = (k, f) => avg(all.map(e => { const v = e.graded.snaps[k][f]; return v === true ? 1 : v === false ? 0 : v; }));
+  const r0 = mean('d1', 'rps');
+  wrap.append(h('div', { class: 'sub' }, `3時点の予測がそろった ${all.length} 試合で比較。RPS の改善は「12時間前」との差（負なら良くなった）。スタメンと天候・主審は同じ起動で入るため、「スタメン発表前 → キックオフ直前」の差は両方を合わせた効果です。`),
+    h('div', { class: 'tscroll' }, h('table', null,
+      h('thead', null, h('tr', null, h('th', null, '時点'), h('th', { class: 'num' }, '的中率'), h('th', { class: 'num' }, 'RPS'), h('th', { class: 'num' }, 'RPS の改善'), h('th', { class: 'num' }, '対数損失'), h('th', { class: 'num' }, '予測スコア的中'))),
+      h('tbody', null, SNAP_KEYS.map(k => h('tr', null, h('td', null, SNAP_LABEL[k]), h('td', { class: 'num' }, pct(mean(k, 'hit'), 1)), h('td', { class: 'num' }, mean(k, 'rps').toFixed(3)), h('td', { class: 'num' }, k === 'd1' ? '—' : sgn(mean(k, 'rps') - r0, 3)), h('td', { class: 'num' }, mean(k, 'll').toFixed(3)), h('td', { class: 'num' }, pct(mean(k, 'exact'), 0))))))));
+  return wrap;
+}
 function predLogCsv() {
   const q = v => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  const head = ['match_id', 'kickoff_jst', 'season', 'round', 'home', 'away', 'logged_min_before_ko', 'p_home', 'p_draw', 'p_away', 'xg_home', 'xg_away', 'pred_score', 'pred_score_p', 'mode_score', 'mode_score_p', 'dc_rho', 'base_home', 'base_draw', 'base_away', 'hl_home', 'hl_draw', 'hl_away', 'has_lineup', 'has_weather', 'referee', 'model_n_train', 'result', 'home_goals', 'away_goals', 'hit', 'log_loss', 'rps', 'brier', 'exact_score', 'exact_mode', 'in_top6'];
-  const rows = Object.entries(App.store.predLog || {}).map(([id, e]) => { const m = App.store.matches[id] || {}; const g = e.graded; return [id, `${jstDay(e.ko)} ${fmtTime(e.ko)}`, m.season, m.round, m.homeName, m.awayName, Math.round((e.ko - e.at) / MIN), ...e.probs.map(p => p.toFixed(4)), e.lam[0].toFixed(3), e.lam[1].toFixed(3), (e.pick || e.top[0]) ? `${(e.pick || e.top[0]).h}-${(e.pick || e.top[0]).a}` : '', (e.pick || e.top[0]) ? (e.pick || e.top[0]).p.toFixed(4) : '', e.top[0] ? `${e.top[0].h}-${e.top[0].a}` : '', e.top[0] ? e.top[0].p.toFixed(4) : '', e.rho ?? '', ...e.base.map(p => p.toFixed(4)), ...(e.hl ? e.hl.map(p => p.toFixed(4)) : ['', '', '']), e.hasLineup ? 1 : 0, e.hasWeather ? 1 : 0, e.referee, e.nTrain, g ? 'HDA'[g.y] : '', g?.hg, g?.ag, g ? (g.model.hit ? 1 : 0) : '', g ? g.model.ll.toFixed(4) : '', g ? g.model.rps.toFixed(4) : '', g ? g.model.brier.toFixed(4) : '', g ? (g.exact ? 1 : 0) : '', g ? (g.exactMode ? 1 : 0) : '', g ? (g.top3 ? 1 : 0) : '']; });
+  const head = ['match_id', 'kickoff_jst', 'season', 'round', 'home', 'away', 'logged_min_before_ko', 'p_home', 'p_draw', 'p_away', 'xg_home', 'xg_away', 'pred_score', 'pred_score_p', 'mode_score', 'mode_score_p', 'dc_rho', 'base_home', 'base_draw', 'base_away', 'hl_home', 'hl_draw', 'hl_away', 'has_lineup', 'has_weather', 'referee', 'model_n_train', 'result', 'home_goals', 'away_goals', 'hit', 'log_loss', 'rps', 'brier', 'exact_score', 'exact_mode', 'in_top6', ...['d1', 'am'].flatMap(k => [`min_before_ko_${k}`, `p_home_${k}`, `p_draw_${k}`, `p_away_${k}`, `pred_score_${k}`, `has_lineup_${k}`, `model_n_train_${k}`, `rps_${k}`, `log_loss_${k}`, `hit_${k}`])];
+  const snapCols = (e, k) => { const sp = e.snaps?.[k], gs = e.graded?.snaps?.[k]; if (!sp) return Array(10).fill(''); return [Math.round((e.ko - sp.at) / MIN), ...sp.probs.map(p => p.toFixed(4)), sp.pick ? `${sp.pick.h}-${sp.pick.a}` : '', sp.hasLineup ? 1 : 0, sp.nTrain, gs ? gs.rps.toFixed(4) : '', gs ? gs.ll.toFixed(4) : '', gs ? (gs.hit ? 1 : 0) : '']; };
+  const rows = Object.entries(App.store.predLog || {}).filter(([, e]) => e.probs).map(([id, e]) => { const m = App.store.matches[id] || {}; const g = e.graded; return [id, `${jstDay(e.ko)} ${fmtTime(e.ko)}`, m.season, m.round, m.homeName, m.awayName, Math.round((e.ko - e.at) / MIN), ...e.probs.map(p => p.toFixed(4)), e.lam[0].toFixed(3), e.lam[1].toFixed(3), (e.pick || e.top[0]) ? `${(e.pick || e.top[0]).h}-${(e.pick || e.top[0]).a}` : '', (e.pick || e.top[0]) ? (e.pick || e.top[0]).p.toFixed(4) : '', e.top[0] ? `${e.top[0].h}-${e.top[0].a}` : '', e.top[0] ? e.top[0].p.toFixed(4) : '', e.rho ?? '', ...e.base.map(p => p.toFixed(4)), ...(e.hl ? e.hl.map(p => p.toFixed(4)) : ['', '', '']), e.hasLineup ? 1 : 0, e.hasWeather ? 1 : 0, e.referee, e.nTrain, g ? 'HDA'[g.y] : '', g?.hg, g?.ag, g ? (g.model.hit ? 1 : 0) : '', g ? g.model.ll.toFixed(4) : '', g ? g.model.rps.toFixed(4) : '', g ? g.model.brier.toFixed(4) : '', g ? (g.exact ? 1 : 0) : '', g ? (g.exactMode ? 1 : 0) : '', g ? (g.top3 ? 1 : 0) : '', ...snapCols(e, 'd1'), ...snapCols(e, 'am')]; });
   return [head, ...rows].map(r => r.map(q).join(',')).join('\n');
 }
 function renderFactors() {
