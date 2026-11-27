@@ -1,0 +1,1177 @@
+<!doctype html>
+<html data-theme="light" style="color-scheme: light;"><head><!-- frame-runtime --><!-- /frame-runtime --><meta charset="utf8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>J1 試合予測ラボ</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700;900&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+/* Layout: スタジアムの電光掲示板を意識した一列カード + 詳細シート。数字は等幅で揃える */
+:root{
+  --bg:#eef2ee; --surface:#ffffff; --sunk:#e3e9e4; --ink:#14201a; --muted:#5a6a60; --line:#d3dcd5;
+  --home:#0b7656; --draw:#7d8590; --away:#c4532b; --accent:#0b7656; --live:#d23636; --warn:#a86d12;
+  --home-soft:#d8efe6; --away-soft:#f7e2d8;
+  --f-body:"Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
+  --f-num:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
+  --r:10px;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0c1310; --surface:#141d18; --sunk:#0f1713; --ink:#e4ebe6; --muted:#91a097; --line:#25322b;
+  --home:#3cc292; --draw:#9aa1ab; --away:#f08a5d; --accent:#3cc292; --live:#ff6363; --warn:#e2aa4c;
+  --home-soft:#173329; --away-soft:#3a2219; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0c1310; --surface:#141d18; --sunk:#0f1713; --ink:#e4ebe6; --muted:#91a097; --line:#25322b;
+  --home:#3cc292; --draw:#9aa1ab; --away:#f08a5d; --accent:#3cc292; --live:#ff6363; --warn:#e2aa4c;
+  --home-soft:#173329; --away-soft:#3a2219; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.6;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 48px}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+.wrap{max-width:880px;margin:0 auto}
+.num{font-family:var(--f-num);font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+h1,h2,h3{text-wrap:balance;margin:0;line-height:1.3}
+.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);padding-block:12px 0;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand h1{font-size:20px;font-weight:900;letter-spacing:.02em;display:flex;align-items:baseline;gap:8px}
+.brand h1 small{font-size:12px;font-weight:500;color:var(--muted);letter-spacing:.08em}
+.chips{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);white-space:nowrap}
+.chip.demo{border-color:var(--warn);color:var(--warn)}
+.chip.api{border-color:var(--home);color:var(--home)}
+.chip.live{border-color:var(--live);color:var(--live)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.live .dot{animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.live .dot{animation:none}}
+.quota{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.qbar{width:96px;height:6px;border-radius:3px;background:var(--sunk);overflow:hidden;display:flex}
+.qbar i{display:block;height:100%}
+nav.tabs{display:flex;gap:2px;margin-top:10px;overflow-x:auto;scrollbar-width:none}
+nav.tabs a{padding:8px 14px;font-size:14px;color:var(--muted);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap}
+nav.tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--accent);font-weight:700}
+section.view{padding-top:18px;display:flex;flex-direction:column;gap:16px}
+.notice{font-size:13px;padding:10px 14px;border-radius:var(--r);background:var(--sunk);color:var(--muted)}
+.notice b{color:var(--ink)}
+.notice.warn{border-left:3px solid var(--warn)}
+.seg{display:flex;gap:4px;background:var(--sunk);padding:3px;border-radius:999px;width:fit-content;max-width:100%;overflow-x:auto}
+.seg button{border:0;background:none;padding:5px 14px;border-radius:999px;font-size:13px;color:var(--muted);white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);font-weight:700;box-shadow:0 1px 2px rgb(0 0 0/.08)}
+.daylabel{font-size:13px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.list{display:flex;flex-direction:column;gap:10px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;display:grid;gap:10px;text-align:left;width:100%}
+.card:hover{border-color:var(--muted)}
+.card.is-live{border-color:color-mix(in srgb,var(--live) 55%,var(--line))}
+.mhead{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);gap:8px}
+.st{font-weight:700;letter-spacing:.04em}
+.st.live{color:var(--live)} .st.ft{color:var(--ink)}
+.teams{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px}
+.tname{font-weight:700;font-size:16px;min-width:0;overflow-wrap:anywhere}
+.tname.away{text-align:right}
+.tname small{display:block;font-weight:400;font-size:11px;color:var(--muted);letter-spacing:.06em}
+.score{font-family:var(--f-num);font-size:22px;font-weight:600;min-width:64px;text-align:center}
+.score.pending{font-size:13px;color:var(--muted);font-weight:500}
+.pbar{display:flex;height:26px;border-radius:6px;overflow:hidden;font-family:var(--f-num);font-size:12px;font-weight:600}
+.pbar span{display:flex;align-items:center;justify-content:center;color:var(--surface);min-width:0;overflow:hidden;white-space:nowrap;transition:flex-basis .4s}
+.pbar .h{background:var(--home)} .pbar .d{background:var(--draw)} .pbar .a{background:var(--away)}
+.mfoot{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted)}
+.mfoot b{color:var(--ink);font-weight:500}
+.hit{color:var(--home);font-weight:700} .miss{color:var(--away);font-weight:700}
+.empty{padding:28px;text-align:center;color:var(--muted);background:var(--surface);border:1px dashed var(--line);border-radius:var(--r)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.panel h2{font-size:16px}
+.panel h3{font-size:14px}
+.sub{font-size:12px;color:var(--muted)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile{background:var(--sunk);border-radius:8px;padding:10px 12px}
+.tile .k{font-size:11px;color:var(--muted);letter-spacing:.06em}
+.tile .v{font-family:var(--f-num);font-size:22px;font-weight:600}
+.tile .c{font-size:11px;color:var(--muted)}
+.imp{display:grid;grid-template-columns:minmax(7em,11em) 1fr auto;gap:6px 10px;align-items:center;font-size:13px}
+.imp .bar{height:10px;border-radius:5px;background:var(--sunk);overflow:hidden}
+.imp .bar i{display:block;height:100%;background:var(--accent);border-radius:5px}
+.imp .val{font-family:var(--f-num);font-size:12px;color:var(--muted);text-align:right}
+.dir{font-size:11px;color:var(--muted);grid-column:1/-1;margin-top:-4px;padding-left:2px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-size:11px;color:var(--muted);font-weight:500;letter-spacing:.05em}
+table .num{text-align:right}
+table.heat td.hm{text-align:center;font-size:12px;min-width:4.4em}
+table.heat th{white-space:normal;min-width:4.4em;vertical-align:bottom}
+.tscroll{overflow-x:auto}
+.slot{display:inline-block;width:10px;height:10px;border-radius:50%;border:1.5px solid var(--muted);vertical-align:middle}
+.slot.done{background:var(--home);border-color:var(--home)}
+.slot.skipped{border-style:dashed;opacity:.5}
+.slot.failed{background:var(--away);border-color:var(--away)}
+.slot.next{border-color:var(--live)}
+.log{font-family:var(--f-num);font-size:11px;max-height:260px;overflow:auto;background:var(--sunk);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:2px}
+.log .err{color:var(--away)}
+.progress{height:8px;border-radius:4px;background:var(--sunk);overflow:hidden}
+.progress i{display:block;height:100%;background:var(--accent)}
+.form{display:grid;gap:12px}
+.field{display:grid;gap:4px}
+.field label{font-size:12px;color:var(--muted);letter-spacing:.04em}
+.field input,.field select{background:var(--sunk);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-width:0}
+.row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 14px;font-size:13px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--surface);font-weight:700}
+.btn:disabled{opacity:.5;cursor:default}
+.msg{font-size:12px;color:var(--muted);min-height:1.2em}
+/* detail sheet */
+.sheet-bg{position:fixed;inset:0;background:rgb(0 0 0/.45);z-index:20;display:flex;justify-content:center;align-items:flex-end}
+.sheet{background:var(--bg);width:100%;max-width:760px;max-height:92vh;overflow:auto;border-radius:16px 16px 0 0;
+  padding:18px max(16px,env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:14px}
+@media (min-width:760px){.sheet-bg{align-items:center}.sheet{border-radius:16px;max-height:88vh}}
+.sheet-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.x{border:0;background:var(--sunk);width:34px;height:34px;border-radius:50%;font-size:18px;flex:none}
+.big3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+.big3>div{padding:8px 4px;border-radius:8px;background:var(--surface);border:1px solid var(--line)}
+.big3 .k{font-size:11px;color:var(--muted)}
+.big3 .v{font-family:var(--f-num);font-size:24px;font-weight:600}
+.big3 .h .v{color:var(--home)} .big3 .d .v{color:var(--draw)} .big3 .a .v{color:var(--away)}
+.scores{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:6px}
+.scores>div{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px;text-align:center}
+.scores .s{font-family:var(--f-num);font-weight:600;font-size:17px}
+.scores .p{font-family:var(--f-num);font-size:11px;color:var(--muted)}
+.scores>div:first-child{border-color:var(--accent)}
+.fac{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 4.6em;gap:4px 10px;align-items:center;font-size:13px}
+.fac .nm{min-width:0}
+.fac .nm small{display:block;font-size:11px;color:var(--muted);font-family:var(--f-num)}
+.div{position:relative;height:14px;background:var(--sunk);border-radius:3px}
+.div::after{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--muted)}
+.div i{position:absolute;top:2px;bottom:2px;border-radius:2px}
+.fac .dv{font-family:var(--f-num);font-size:12px;text-align:right}
+.legend{display:flex;gap:14px;font-size:11px;color:var(--muted);flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.xi{display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:12px}
+.xi ol{margin:4px 0 0;padding-left:1.4em;color:var(--muted)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px}
+.kv dt{color:var(--muted)} .kv dd{margin:0}
+svg text{fill:var(--muted);font-family:var(--f-num);font-size:10px}
+.linkbtn{border:0;background:none;color:var(--accent);padding:0;font-size:13px;text-decoration:underline}
+</style>
+
+<div class="top"><div class="wrap">
+  <div class="brand">
+    <h1>J1 試合予測ラボ <small>MATCH ODDS ENGINE</small></h1>
+    <div class="chips" id="hdrChips"></div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <a href="#predict" data-v="predict">試合予測</a>
+    <a href="#factors" data-v="factors">要因分析</a>
+    <a href="#data" data-v="data">データ収集</a>
+    <a href="#config" data-v="config">設定</a>
+  </nav>
+</div></div>
+
+<main class="wrap">
+  <section class="view" id="view-predict"></section>
+  <section class="view" id="view-factors" hidden=""></section>
+  <section class="view" id="view-data" hidden=""></section>
+  <section class="view" id="view-config" hidden=""></section>
+</main>
+<div id="sheetRoot"></div>
+
+<script data-keep="">
+'use strict';
+/* ======================================================================
+   J1 試合予測ラボ
+   構成（スマホアプリ移植時はこの単位でモジュール分割する想定）
+   1. utils          … DOM・時刻・乱数
+   2. Quota          … 1日あたりのAPI呼び出し回数の管理
+   3. Providers      … HighlightlyProvider（実API）/ DemoProvider（サンプル）
+   4. Engine         … 特徴量生成・多項ロジスティック回帰・ポアソン得点モデル・ライブ補正
+   5. Scheduler      … 試合日の更新スロット計画と、空き枠での過去データ収集
+   6. UI             … 画面描画
+   ====================================================================== */
+
+// ページ自身のソース（スタンドアロン版の保存用）。描画前に取得する
+const SRC_HTML = (() => { try { const c = document.documentElement.cloneNode(true); c.querySelectorAll('script:not([data-keep])').forEach(s => s.remove()); return '<!doctype html>\n' + c.outerHTML; } catch (e) { return null; } })();
+
+/* ---------- 1. utils ---------- */
+const $ = s => document.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v; else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) { if (k == null || k === false) continue; e.append(k instanceof Node ? k : document.createTextNode(String(k))); }
+  return e;
+}
+const NS = 'http://www.w3.org/2000/svg';
+function sv(tag, attrs, ...kids) { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs || {})) if (v != null) e.setAttribute(k, v); for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(String(k))); return e; }
+const TZ = 'Asia/Tokyo', MIN = 60000, DAY = 86400000;
+const pct = (p, d = 0) => (p * 100).toFixed(d) + '%';
+const fmtTime = t => new Intl.DateTimeFormat('ja-JP', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(t);
+const fmtDate = t => new Intl.DateTimeFormat('ja-JP', { timeZone: TZ, month: 'numeric', day: 'numeric', weekday: 'short' }).format(t);
+const jstDay = t => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const sgn = (v, d = 2) => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v).toFixed(d);
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function normal(r) { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+function poisSample(r, l) { const L = Math.exp(-l); let k = 0, p = 1; do { k++; p *= r(); } while (p > L); return k - 1; }
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
+};
+const IDB = {
+  open() { return new Promise((res, rej) => { try { const r = indexedDB.open('j1lab', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }); },
+  async get(k) { try { const db = await this.open(); return await new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); } catch (e) { return undefined; } },
+  async set(k, v) { try { const db = await this.open(); await new Promise((res, rej) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); return true; } catch (e) { return false; } }
+};
+
+/* ---------- config ---------- */
+const DEFAULT_CFG = { mode: 'demo', apiKey: '', endpoint: 'direct', leagueId: '84182', seasons: '2025,2026,2027', currentSeason: '2027', daily: 100, reserve: 2, perMatchCap: 9, resetHour: 9 };
+let CFG = { ...DEFAULT_CFG, ...LS.get('j1lab.cfg', {}) };
+// 旧既定値からの移行（実APIの確認結果に合わせる）
+if (!CFG.leagueId) CFG.leagueId = '84182';
+if (CFG.seasons === '2025,2026' && CFG.currentSeason === '2026') { CFG.seasons = '2025,2026,2027'; CFG.currentSeason = '2027'; }
+const saveCfg = () => LS.set('j1lab.cfg', CFG);
+
+/* ---------- 2. Quota ---------- */
+const KIND_LABEL = { fixtures: '当日の日程', pre: '試合前（天候・主審）', lineup: 'スタメン', live: 'ライブ更新', final: '結果取得', list: '過去日程', history: '過去試合詳細', hlineup: '過去スタメン', other: 'その他' };
+const RESET_H = () => clamp(+(CFG.resetHour ?? 9) || 0, 0, 23);
+const quotaDay = t => jstDay(t - RESET_H() * 3600e3);   // 回数の「1日」: 日本時間のリセット時刻で区切る
+const nextReset = (t = Date.now()) => Date.parse(quotaDay(t) + 'T00:00:00+09:00') + RESET_H() * 3600e3 + DAY;
+const resetLabel = () => `${RESET_H()}:00`;
+class Quota {
+  constructor(key) { this.key = key; this.load(); }
+  load() { const q = this.key ? LS.get(this.key, null) : null; this.day = quotaDay(Date.now()); const same = q && q.day === this.day; this.used = same ? q.used : 0; this.byKind = (same && q.byKind) || {}; this.blockedUntil = (q && q.blockedUntil) || 0; }
+  roll() { const d = quotaDay(Date.now()); if (d !== this.day) { this.day = d; this.used = 0; this.byKind = {}; this.save(); } }
+  blocked() { return Date.now() < (this.blockedUntil || 0); }
+  block(until, exhausted) { this.blockedUntil = until; if (exhausted) this.used = Math.max(this.used, CFG.daily); this.save(); }
+  left() { this.roll(); return Math.max(0, CFG.daily - this.used); }
+  take(kind) { this.roll(); if (this.used >= CFG.daily) return false; this.used++; this.byKind[kind] = (this.byKind[kind] || 0) + 1; this.save(); return true; }
+  syncRemaining(rem) { const u = CFG.daily - rem; if (u > this.used) { this.used = u; this.save(); } }
+  save() { if (this.key) LS.set(this.key, { day: this.day, used: this.used, byKind: this.byKind, blockedUntil: this.blockedUntil || 0 }); }
+}
+
+/* ---------- 3a. Highlightly provider ---------- */
+const ENDPOINTS = {
+  direct: { base: 'https://soccer.highlightly.net', headers: k => ({ 'x-rapidapi-key': k }) },
+  rapidapi: { base: 'https://football-highlights-api.p.rapidapi.com', headers: k => ({ 'x-rapidapi-key': k, 'x-rapidapi-host': 'football-highlights-api.p.rapidapi.com' }) }
+};
+const num = v => { if (v == null) return null; const x = parseFloat(String(v).replace('%', '')); return isFinite(x) ? x : null; };
+function parseScore(s) { const m = s && String(s).match(/(\d+)\s*-\s*(\d+)/); return m ? [+m[1], +m[2]] : [null, null]; }
+function mapStatus(d) {
+  d = (d || '').toLowerCase();
+  if (!d || d.includes('not started') || d.includes('scheduled') || d === 'tbd') return 'NS';
+  if (d.includes('postpon') || d.includes('cancel') || d.includes('abandon') || d.includes('suspend')) return 'PST';
+  if (d.includes('finished') || d.includes('after')) return 'FT';
+  if (d.includes('half time') || d.includes('break')) return 'HT';
+  return 'LIVE';
+}
+function statPick(L, ...names) { for (const n of names) { const it = L.find(s => String(s.displayName || s.name || '').toLowerCase() === n); if (it) return num(it.value); } return null; }
+function normStats(arr, tid) {
+  const e = (arr || []).find(x => String(x.team?.id) === String(tid)); const L = e?.statistics || [];
+  let poss = statPick(L, 'ball possession', 'possession'); if (poss != null && poss <= 1) poss *= 100;
+  const sot = statPick(L, 'shots on target', 'shots on goal'), off = statPick(L, 'shots off target'), blk = statPick(L, 'blocked shots');
+  const shots = statPick(L, 'total shots', 'shots total') ?? (sot != null && off != null ? sot + off + (blk || 0) : null);
+  const big = statPick(L, 'big chances created');
+  const xg = statPick(L, 'expected goals', 'xg', 'expected goals (xg)') ?? (big != null ? +(big * 0.38).toFixed(2) : null);
+  return { shots, sot, poss, xg, big, corners: statPick(L, 'corner kicks', 'corners'), yellow: statPick(L, 'yellow cards'), red: statPick(L, 'red cards') };
+}
+function normMatch(m) {
+  const hid = m.homeTeam?.id, aid = m.awayTeam?.id; const [hg, ag] = parseScore(m.state?.score?.current);
+  const o = { id: String(m.id), ko: Date.parse(m.date), round: m.round || null, season: m.league?.season != null ? String(m.league.season) : null, homeId: String(hid), awayId: String(aid), homeName: m.homeTeam?.name, awayName: m.awayTeam?.name, status: mapStatus(m.state?.description), minute: num(m.state?.clock), hg, ag };
+  if (m.venue) o.venue = m.venue.name || null;
+  if (m.referee) o.referee = m.referee.name || null;
+  if (m.forecast) o.weather = { status: m.forecast.status || '', temp: num(m.forecast.temperature) };
+  if (m.statistics) o.stats = { home: normStats(m.statistics, hid), away: normStats(m.statistics, aid) };
+  if (m.events) {
+    const c = { home: { y: 0, r: 0 }, away: { y: 0, r: 0 } };
+    for (const ev of m.events) { const side = String(ev.team?.id) === String(hid) ? 'home' : 'away'; const t = String(ev.type || '').toLowerCase(); if (t.includes('yellow')) c[side].y++; if (t.includes('red')) c[side].r++; }
+    o.cards = c;
+  }
+  if (m.predictions) {
+    const pick = a => { if (!a || !a.length) return null; const p = a[a.length - 1].probabilities || {}; const H = num(p.home), D = num(p.draw), A = num(p.away); if (H == null || D == null || A == null) return null; const s = H + D + A || 1; return [H / s, D / s, A / s]; };
+    o.hlPre = pick(m.predictions.prematch); o.hlLive = pick(m.predictions.live);
+  }
+  o.detail = !!(m.statistics || m.events || m.forecast);
+  return o;
+}
+function normLineup(j) { const side = t => { if (!t) return null; const xi = (t.initialLineup || []).flat().map(p => p.name || String(p.id)); return xi.length ? { formation: t.formation || '', starters: xi } : null; }; return { home: side(j?.homeTeam), away: side(j?.awayTeam) }; }
+
+class HighlightlyProvider {
+  constructor(quota) { this.quota = quota; this.kind = 'api'; }
+  async get(path, params, kind) {
+    if (this.quota.blocked()) throw new Error(`呼び出しを休止中（${fmtTime(this.quota.blockedUntil)} に再開）`);
+    if (!this.quota.take(kind)) throw new Error(`本日の上限に達しました（${fmtTime(nextReset())} にリセット）`);
+    const ep = ENDPOINTS[CFG.endpoint] || ENDPOINTS.direct;
+    const qs = new URLSearchParams(Object.entries(params || {}).filter(([, v]) => v !== '' && v != null)).toString();
+    let r;
+    try { r = await fetch(ep.base + path + (qs ? '?' + qs : ''), { headers: ep.headers(CFG.apiKey) }); }
+    catch (e) {
+      // 通信失敗: 圏外、または上限超過などでAPIがブラウザ向けヘッダ無しのエラーを返した可能性。10分休む
+      this.quota.block(Date.now() + 10 * MIN, false);
+      throw new Error('APIに接続できません（電波状況、または上限超過でAPIが応答を拒否した可能性。10分後に再試行）' + (location.hostname.endsWith('claude.ai') || location.hostname.includes('claudeusercontent') ? '。claude.ai のアーティファクト内からは外部APIに接続できないため、スタンドアロン版を使ってください' : ''));
+    }
+    const rem = r.headers.get('x-ratelimit-requests-remaining'); if (rem != null && isFinite(+rem)) this.quota.syncRemaining(+rem);
+    if (r.status === 429) { this.quota.block(nextReset(), true); throw new Error(`HTTP 429: 1日の上限に達しました（${fmtTime(nextReset())} のリセットまで休止）`); }
+    if (!r.ok) throw new Error(`HTTP ${r.status}${r.status === 401 || r.status === 403 ? '（APIキーまたはエンドポイントを確認）' : ''}`);
+    return r.json();
+  }
+  async leagues() { const j = await this.get('/leagues', { countryCode: 'JP', limit: 100 }, 'other'); return (j.data || j || []).map(l => ({ id: l.id, name: l.name, seasons: (l.seasons || []).map(s => s.season) })); }
+  async listMatches({ season, date, offset = 0 }, kind) { const j = await this.get('/matches', { leagueId: CFG.leagueId, season, date, timezone: TZ, limit: 100, offset }, kind); const d = j.data || []; return { matches: d.map(x => { const o = normMatch(x); if (!o.season && season) o.season = String(season); return o; }), total: j.pagination?.totalCount ?? d.length }; }
+  async matchDetail(id, _t, kind) { const j = await this.get('/matches/' + id, null, kind); return normMatch(Array.isArray(j) ? j[0] : j); }
+  async lineups(id, _t, kind) { return normLineup(await this.get('/lineups/' + id, null, kind)); }
+}
+
+/* ---------- 3b. Demo provider（架空リーグ・実在クラブとは無関係） ---------- */
+const TEAM_NAMES = ['北港FC', '青嶺ユナイテッド', '白浜SC', '桜台FC', '黒潮アスレチック', '霧ヶ丘FC', '赤城ヴォルテ', '湊川シティ', '若葉スポルト', '東雲FC', '岬ロッソ', '銀河台SC', '朝凪ユナイテッド', '鷹ノ巣FC', '宮浜レグルス', '千草FC', '碧海アズール', '星見ヶ原SC', '雷電FC', '柚木サルヴァ'];
+const SURN = ['佐藤', '鈴木', '高橋', '田中', '伊藤', '渡辺', '山本', '中村', '小林', '加藤', '吉田', '山田', '佐々木', '山口', '松本', '井上', '木村', '林', '斎藤', '清水', '森', '池田', '橋本', '石川', '前田', '藤田', '岡田', '後藤', '長谷川', '村上'];
+const FORMS = ['4-4-2', '4-2-3-1', '4-3-3', '3-4-2-1', '3-5-2', '4-1-4-1'];
+const MONTH_TEMP = [6, 7, 11, 16, 21, 24, 29, 30, 26, 20, 14, 9];
+
+function buildDemo(now) {
+  const rng = mulberry32(20261125);
+  const teams = TEAM_NAMES.map((name, i) => {
+    const players = Array.from({ length: 23 }, (_, k) => ({ name: SURN[Math.floor(rng() * SURN.length)] + ' ' + (k + 2), q: normal(rng) })).sort((a, b) => b.q - a.q);
+    return { id: 'T' + (i + 1), name, att: normal(rng) * 0.2, def: normal(rng) * 0.17, homeAdj: normal(rng) * 0.16, rainAdj: normal(rng) * 0.25, heatAdj: normal(rng) * 0.03, form: FORMS[Math.floor(rng() * FORMS.length)], alt: FORMS[Math.floor(rng() * FORMS.length)], players, baseQ: players.slice(0, 11).reduce((s, p) => s + p.q, 0) / 11 };
+  });
+  const fEff = {}; FORMS.forEach(a => FORMS.forEach(b => { fEff[a + '|' + b] = a === b ? 0 : normal(rng) * 0.09; }));
+  const refs = Array.from({ length: 14 }, (_, i) => ({ name: SURN[(i * 7 + 3) % SURN.length] + ' 主審', bias: normal(rng) * 0.08, card: Math.exp(normal(rng) * 0.25) }));
+  const rr = ids => { const a = ids.slice(), n = a.length, R = []; for (let r = 0; r < n - 1; r++) { const P = []; for (let i = 0; i < n / 2; i++) { const x = a[i], y = a[n - 1 - i]; P.push(r % 2 ? [y, x] : [x, y]); } R.push(P); a.splice(1, 0, a.pop()); } return R.concat(R.map(P => P.map(([x, y]) => [y, x]))); };
+  const byId = Object.fromEntries(teams.map(t => [t.id, t]));
+  const store = { matches: {}, meta: { listed: {}, log: [], demo: true } };
+  const sims = {};
+  const lastPlayed = {};
+  const midnight = Date.parse(jstDay(now) + 'T00:00:00+09:00');
+  const kickTimes = [13, 14, 14, 15, 16, 17, 18, 19, 19, 19.5];
+
+  function pickXI(rng, t) {
+    const pool = t.players.slice(); const xi = []; let bench = 11;
+    for (let i = 0; i < 11; i++) { if (rng() < 0.13 && bench < pool.length) xi.push(pool[bench++]); else xi.push(pool[i]); }
+    return { names: xi.map(p => p.name), q: xi.reduce((s, p) => s + p.q, 0) / 11 - t.baseQ };
+  }
+  function sim(rng, H, A, ko) {
+    const xH = pickXI(rng, H), xA = pickXI(rng, A);
+    const fH = rng() < 0.18 ? H.alt : H.form, fA = rng() < 0.18 ? A.alt : A.form;
+    const month = new Date(ko + 9 * 3600e3).getUTCMonth();
+    const temp = Math.round(MONTH_TEMP[month] + normal(rng) * 3);
+    const rain = rng() < 0.22; const status = rain ? (temp < 2 ? 'Snow' : 'Rain') : (rng() < 0.5 ? 'Clear' : 'Clouds');
+    const ref = refs[Math.floor(rng() * refs.length)];
+    const restH = lastPlayed[H.id] ? (ko - lastPlayed[H.id]) / DAY : 7, restA = lastPlayed[A.id] ? (ko - lastPlayed[A.id]) / DAY : 7;
+    let wx = 1; if (rain) wx *= 0.86; if (temp > 25) wx *= 1 - 0.015 * (temp - 25); if (temp < 6) wx *= 0.95;
+    let lh = Math.exp(Math.log(1.36) + H.att - A.def + 0.6 * xH.q - 0.3 * xA.q + fEff[fH + '|' + fA] + ref.bias + 0.02 * (clamp(restH, 2, 10) - clamp(restA, 2, 10))) * wx;
+    let la = Math.exp(Math.log(1.06) + A.att - H.def + 0.6 * xA.q - 0.3 * xH.q + fEff[fA + '|' + fH] - ref.bias * 0.5) * wx;
+    // チーム固有の傾向（ホームでの強さ・雨・暑さ）。強くなる側は得点増・失点減
+    const tr = Math.exp(H.homeAdj + (rain ? H.rainAdj - A.rainAdj : 0) + (temp > 25 ? (H.heatAdj - A.heatAdj) * (temp - 25) : 0));
+    lh *= Math.sqrt(tr); la /= Math.sqrt(tr);
+    const events = []; let rH = 0, rA = 0;
+    const minutes = []; for (let e = 1; e <= 47; e++) minutes.push(e); for (let e = 63; e <= 112; e++) minutes.push(e);
+    for (const e of minutes) {
+      if (rng() < 0.07 / 97 * ref.card) { rH++; events.push({ e, side: 'home', type: 'red' }); }
+      if (rng() < 0.07 / 97 * ref.card) { rA++; events.push({ e, side: 'away', type: 'red' }); }
+      const mh = Math.pow(0.7, rH) * Math.pow(1.2, rA), ma = Math.pow(0.7, rA) * Math.pow(1.2, rH);
+      if (rng() < lh / 97 * mh) events.push({ e, side: 'home', type: 'goal' });
+      if (rng() < la / 97 * ma) events.push({ e, side: 'away', type: 'goal' });
+    }
+    for (const side of ['home', 'away']) { const n = poisSample(rng, 1.9 * ref.card); for (let i = 0; i < n; i++) events.push({ e: minutes[Math.floor(rng() * minutes.length)], side, type: 'yellow' }); }
+    events.sort((a, b) => a.e - b.e);
+    const tot = lh + la;
+    const mk = (l, o) => { const shots = poisSample(rng, 4 + 5.3 * l); return { shots, sot: Math.round(shots * (0.28 + 0.14 * rng())), xg: +(l * (0.8 + 0.4 * rng())).toFixed(2), corners: poisSample(rng, 3 + 2 * l) }; };
+    const sH = mk(lh), sA = mk(la); const pH = Math.round(clamp(50 + 32 * (lh - la) / tot + normal(rng) * 4, 30, 70));
+    sH.poss = pH; sA.poss = 100 - pH;
+    lastPlayed[H.id] = ko; lastPlayed[A.id] = ko;
+    return { events, sH, sA, lineup: { home: { formation: fH, starters: xH.names }, away: { formation: fA, starters: xA.names } }, weather: { status, temp }, referee: ref.name };
+  }
+  function stateAt(sm, ko, T) {
+    const e = (T - ko) / MIN;
+    if (e < 0) return { status: 'NS', minute: null, hg: null, ag: null };
+    let status, minute, played;
+    if (e <= 47) { status = 'LIVE'; minute = Math.max(1, Math.floor(e)); played = e; }
+    else if (e < 62) { status = 'HT'; minute = 45; played = 47; }
+    else if (e < 112) { status = 'LIVE'; minute = 45 + Math.floor(e - 62); played = 47 + (e - 62); }
+    else { status = 'FT'; minute = 90; played = 97; }
+    const ev = sm.events.filter(v => v.e <= e);
+    const cnt = (side, type) => ev.filter(v => v.side === side && v.type === type).length;
+    const f = clamp(played / 97, 0, 1);
+    const sc = s => ({ shots: Math.round(s.shots * f), sot: Math.round(s.sot * f), xg: +(s.xg * f).toFixed(2), corners: Math.round(s.corners * f), poss: s.poss });
+    return { status, minute, hg: cnt('home', 'goal'), ag: cnt('away', 'goal'), stats: { home: sc(sm.sH), away: sc(sm.sA) }, cards: { home: { y: cnt('home', 'yellow'), r: cnt('home', 'red') }, away: { y: cnt('away', 'yellow'), r: cnt('away', 'red') } } };
+  }
+  function addMatch(season, round, H, A, ko, mode) {
+    const id = `D${season}-${round}-${H.id}-${A.id}`;
+    const base = { id, ko, round: '第' + round + '節', season: String(season), homeId: H.id, awayId: A.id, homeName: H.name, awayName: A.name, status: 'NS', hg: null, ag: null };
+    if (mode === 'future') { store.matches[id] = base; return; }
+    const sm = sim(rng, H, A, ko); sims[id] = { ...sm, ko };
+    if (mode === 'today') { store.matches[id] = base; return; }
+    const st = stateAt(sm, ko, ko + 200 * MIN);
+    store.matches[id] = { ...base, ...st, weather: sm.weather, referee: sm.referee, lineup: sm.lineup, venue: H.name.replace(/(FC|SC|シティ|ユナイテッド|アスレチック)$/, '') + 'スタジアム', detail: true };
+  }
+  // 2025シーズン（全38節）
+  const s1 = rr(teams.map(t => t.id));
+  const s1start = Date.parse('2025-08-02T00:00:00+09:00');
+  s1.forEach((P, r) => P.forEach(([h, a], i) => addMatch(2025, r + 1, byId[h], byId[a], s1start + r * 7 * DAY + (r === 37 ? 0 : 0) + kickTimes[i] * 3600e3, 'past')));
+  // シーズン間で戦力が少し変化
+  teams.forEach(t => { t.att += normal(rng) * 0.08; t.def += normal(rng) * 0.07; });
+  // 2026シーズン: 第1〜16節は終了、第17節が今日（9試合）+ 明日1試合、第18節以降は未消化
+  const s2 = rr(teams.map(t => t.id).sort(() => rng() - 0.5));
+  const todayOffsets = [-150, -105, -70, -40, -12, 25, 70, 130, 200];
+  const nowR = Math.round(now / (5 * MIN)) * 5 * MIN;
+  for (let r = 0; r < 20; r++) {
+    s2[r].forEach(([h, a], i) => {
+      let ko, mode;
+      if (r < 16) { ko = midnight - 4 * DAY - (15 - r) * 7 * DAY + kickTimes[i] * 3600e3; mode = 'past'; }
+      else if (r === 16) { if (i < 9) { ko = nowR + todayOffsets[i] * MIN; mode = 'today'; } else { ko = midnight + DAY + 19 * 3600e3; mode = 'future'; } }
+      else { ko = midnight + 3 * DAY + (r - 17) * 7 * DAY + kickTimes[i] * 3600e3; mode = 'future'; }
+      addMatch(2026, r + 1, byId[h], byId[a], ko, mode);
+    });
+  }
+  return { store, sims, stateAt };
+}
+class DemoProvider {
+  constructor(demo, quota) { this.demo = demo; this.quota = quota; this.kind = 'demo'; }
+  take(kind) { if (!this.quota.take(kind)) throw new Error('本日の呼び出し上限（仮想）に達しました'); }
+  async listMatches({ date }, kind) { this.take(kind); const ms = Object.values(this.demo.store.matches).filter(m => jstDay(m.ko) === date).map(m => ({ id: m.id, ko: m.ko, round: m.round, season: m.season, homeId: m.homeId, awayId: m.awayId, homeName: m.homeName, awayName: m.awayName })); return { matches: ms, total: ms.length }; }
+  async matchDetail(id, T, kind) {
+    this.take(kind); const sm = this.demo.sims[id]; const m = this.demo.store.matches[id];
+    if (!sm) return { id, status: m.status };
+    const st = this.demo.stateAt(sm, sm.ko, T);
+    return { id, ...st, weather: sm.weather, referee: sm.referee, venue: m.homeName + ' ホーム', detail: true };
+  }
+  async lineups(id, T, kind) { this.take(kind); const sm = this.demo.sims[id]; if (!sm || T < sm.ko - 60 * MIN) return { home: null, away: null }; return sm.lineup; }
+}
+
+/* ---------- 4. Engine ---------- */
+const f2 = v => sgn(v, 2), f1 = v => sgn(v, 1);
+const FEATS = [
+  { k: 'elo', name: 'Eloレーティング差', fmt: v => sgn(v * 100, 0) + ' pt', desc: '全試合の結果から逐次更新する総合的な強さの差。シーズンが替わると平均へ25%回帰。' },
+  { k: 'form', name: '直近5試合の勝点', fmt: v => f2(v) + ' /試合', desc: '直近5試合の平均勝点の差。新しい試合ほど重み大。' },
+  { k: 'gd5', name: '直近5試合の得失点差', fmt: v => f2(v) + ' /試合', desc: '直近5試合の平均得失点差の差。' },
+  { k: 'venue', name: 'ホーム/アウェイ別成績', fmt: v => f2(v) + ' /試合', desc: 'ホーム側のホームでの勝点 − アウェイ側のアウェイでの勝点（各直近8試合）。' },
+  { k: 'season', name: '今季の平均勝点', fmt: v => f2(v) + ' /試合', desc: '今シーズンの平均勝点の差。' },
+  { k: 'h2h', name: '直接対決', fmt: v => f2(v) + ' /試合', desc: '直近6回の直接対決でのホーム側の平均勝点（平均値へ縮約）。' },
+  { k: 'xg', name: '決定機・xG差（直近5）', fmt: v => f2(v), desc: 'ゴール期待値の (得 − 失) の差。Highlightly の統計にはxGが無いため「Big Chances Created（決定機）× 0.38」で近似。' },
+  { k: 'sot', name: '枠内シュート差（直近5）', fmt: v => f1(v) + ' 本', desc: '枠内シュートの (打 − 打たれ) の差。' },
+  { k: 'poss', name: 'ボール支配率（直近5）', fmt: v => f1(v) + ' %', desc: '平均ボール支配率の差。' },
+  { k: 'xi', name: 'スタメンの主力度', fmt: v => sgn(v * 100, 0) + ' pt', desc: '先発11人それぞれの直近15試合の先発率の平均の差。主力欠場で下がる。' },
+  { k: 'rot', name: 'スタメン変更数', fmt: v => sgn(v, 0) + ' 人', desc: '前の試合からの先発入れ替え人数の差。' },
+  { k: 'fm', name: 'フォーメーション相性', fmt: v => f2(v) + ' /試合', desc: '過去の「この布陣 vs 相手の布陣」での平均勝点の差（縮約付き）。' },
+  { k: 'cards', name: 'カード枚数（直近5）', fmt: v => f2(v) + ' 枚', desc: '平均カード数（黄1・赤2で換算）の差。' },
+  { k: 'susp', name: '前の試合の退場者', fmt: v => sgn(v, 0) + ' 人', desc: '前の試合のレッドカード数の差（出場停止の目安）。' },
+  { k: 'rest', name: '休養日数の差', fmt: v => f1(v) + ' 日', desc: '前の試合からの日数の差（2〜14日で打ち切り）。' },
+  { k: 'rain', name: '雨・雪', fmt: v => v ? 'あり' : 'なし', desc: '天候が雨・雪・雷雨のとき1。引き分けやすさに効きやすい。' },
+  { k: 'heat', name: '暑さ（25℃超）', fmt: v => v.toFixed(0) + ' ℃超過', desc: '25℃を超えた分の気温。' },
+  { k: 'cold', name: '寒さ（8℃未満）', fmt: v => v.toFixed(0) + ' ℃不足', desc: '8℃を下回った分の気温。' },
+  { k: 'refHome', name: '主審のホーム勝率傾向', fmt: v => sgn(v * 100, 0) + ' pt', desc: 'この主審の試合でのホーム勝率 − リーグ平均（縮約付き）。' },
+  { k: 'refCards', name: '主審のカード傾向', fmt: v => f2(v) + ' 枚', desc: 'この主審の1試合平均カード数 − リーグ平均。' },
+];
+const W5 = [1, .85, .72, .61, .52];
+function wavg(arr, fn, n = 5) { const a = arr.slice(-n).reverse(); let s = 0, w = 0; a.forEach((x, i) => { const v = fn(x); if (v != null && isFinite(v)) { s += v * (W5[i] ?? .45); w += (W5[i] ?? .45); } }); return w ? s / w : NaN; }
+const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN;
+const RAIN_RE = /rain|snow|drizzle|thunder|shower|sleet|storm|雨|雪/i;
+function newTeam() { return { hist: [], xis: [], lastXI: null, lastForm: null, elo: 1500, season: null }; }
+function cardsOf(m, side) { if (m.cards?.[side]) return m.cards[side]; const s = m.stats?.[side]; if (s && s.yellow != null) return { y: s.yellow, r: s.red || 0 }; return null; }
+
+function featuresFor(m, th, ta, H2H, FM, REF, lg) {
+  const x = {};
+  x.elo = (th.elo - ta.elo) / 100;
+  x.form = wavg(th.hist, q => q.pts) - wavg(ta.hist, q => q.pts);
+  x.gd5 = wavg(th.hist, q => q.gf - q.ga) - wavg(ta.hist, q => q.gf - q.ga);
+  const hh = th.hist.filter(q => q.home), aa = ta.hist.filter(q => !q.home);
+  x.venue = hh.length >= 2 && aa.length >= 2 ? wavg(hh, q => q.pts, 8) - wavg(aa, q => q.pts, 8) : NaN;
+  const sH = th.hist.filter(q => q.season === m.season), sA = ta.hist.filter(q => q.season === m.season);
+  x.season = sH.length >= 2 && sA.length >= 2 ? avg(sH.map(q => q.pts)) - avg(sA.map(q => q.pts)) : NaN;
+  const hk = [m.homeId, m.awayId].sort().join('|'); const meets = (H2H[hk] || []).slice(-6);
+  if (meets.length) { const pts = meets.reduce((s, g) => { const my = g.homeId === m.homeId ? g.hg - g.ag : g.ag - g.hg; return s + (my > 0 ? 3 : my === 0 ? 1 : 0); }, 0); x.h2h = (pts + 1.35 * 3) / (meets.length + 3) - 1.35; } else x.h2h = NaN;
+  x.xg = wavg(th.hist, q => q.xgF - q.xgA) - wavg(ta.hist, q => q.xgF - q.xgA);
+  x.sot = wavg(th.hist, q => q.sotF - q.sotA) - wavg(ta.hist, q => q.sotF - q.sotA);
+  x.poss = wavg(th.hist, q => q.poss) - wavg(ta.hist, q => q.poss);
+  const xiScore = (t, lu) => { if (!lu?.starters?.length || t.xis.length < 3) return [NaN, NaN]; const cnt = {}; t.xis.forEach(xi => xi.forEach(p => cnt[p] = (cnt[p] || 0) + 1)); const sc = avg(lu.starters.map(p => (cnt[p] || 0) / t.xis.length)); const rot = t.lastXI ? lu.starters.filter(p => !t.lastXI.includes(p)).length : NaN; return [sc, rot]; };
+  const [xh, rh] = xiScore(th, m.lineup?.home), [xa, ra] = xiScore(ta, m.lineup?.away);
+  x.xi = xh - xa; x.rot = rh - ra;
+  const fH = m.lineup?.home?.formation || th.lastForm, fA = m.lineup?.away?.formation || ta.lastForm;
+  let rateH = NaN, rateA = NaN;
+  if (fH && fA) { const rate = k => { const r = FM[k]; return ((r?.pts || 0) + 1.35 * 6) / ((r?.n || 0) + 6); }; rateH = rate(fH + '|' + fA); rateA = rate(fA + '|' + fH); }
+  x.fm = rateH - rateA;
+  x.cards = wavg(th.hist, q => q.cards) - wavg(ta.hist, q => q.cards);
+  const lh = th.hist.at(-1), la = ta.hist.at(-1);
+  x.susp = lh && la && lh.red != null && la.red != null ? lh.red - la.red : NaN;
+  const restH = lh ? clamp((m.ko - lh.ko) / DAY, 2, 14) : NaN, restA = la ? clamp((m.ko - la.ko) / DAY, 2, 14) : NaN;
+  x.rest = restH - restA;
+  if (m.weather && (m.weather.status || m.weather.temp != null)) {
+    x.rain = RAIN_RE.test(m.weather.status || '') ? 1 : 0;
+    const T = m.weather.temp; x.heat = T != null ? Math.max(0, T - 25) : NaN; x.cold = T != null ? Math.max(0, 8 - T) : NaN;
+  } else { x.rain = x.heat = x.cold = NaN; }
+  const r = m.referee && REF[m.referee]; const hr = lg.n ? lg.home / lg.n : 0.43, cr = lg.cn ? lg.cards / lg.cn : 3.8;
+  if (r) { x.refHome = (r.hw + hr * 8) / (r.n + 8) - hr; x.refCards = r.cn ? (r.cards + cr * 8) / (r.cn + 8) - cr : NaN; } else x.refHome = x.refCards = NaN;
+  // チーム固有のずれ用に、ホーム側/アウェイ側の値を別々に持つ（順序は TGROUPS と同じ）
+  const side = { h: [1, xh, restH, rateH, x.rain, x.heat, x.cold], a: [0, xa, restA, rateA, x.rain, x.heat, x.cold] };
+  return { vec: FEATS.map(f => x[f.k]), raw: x, side };
+}
+function updateState(m, th, ta, H2H, FM, REF, lg) {
+  const hg = m.hg, ag = m.ag; const pH = hg > ag ? 3 : hg === ag ? 1 : 0, pA = ag > hg ? 3 : hg === ag ? 1 : 0;
+  const sH = m.stats?.home, sA = m.stats?.away; const cH = cardsOf(m, 'home'), cA = cardsOf(m, 'away');
+  const fH = m.lineup?.home?.formation || null, fA = m.lineup?.away?.formation || null;
+  const rec = (home, gf, ga, pts, s, o, c) => ({ ko: m.ko, season: m.season, home, gf, ga, pts, xgF: s?.xg ?? null, xgA: o?.xg ?? null, sotF: s?.sot ?? null, sotA: o?.sot ?? null, poss: s?.poss ?? null, cards: c ? c.y + 2 * c.r : null, red: c ? c.r : null });
+  th.hist.push(rec(true, hg, ag, pH, sH, sA, cH)); ta.hist.push(rec(false, ag, hg, pA, sA, sH, cA));
+  const exp = 1 / (1 + Math.pow(10, (ta.elo - th.elo - 60) / 400)); const sc = hg > ag ? 1 : hg === ag ? .5 : 0; const gd = Math.abs(hg - ag);
+  const mult = gd <= 1 ? 1 : gd === 2 ? 1.5 : (11 + gd) / 8; const d = 22 * mult * (sc - exp); th.elo += d; ta.elo -= d;
+  if (m.lineup?.home?.starters?.length) { th.xis.push(m.lineup.home.starters); th.xis = th.xis.slice(-15); th.lastXI = m.lineup.home.starters; }
+  if (m.lineup?.away?.starters?.length) { ta.xis.push(m.lineup.away.starters); ta.xis = ta.xis.slice(-15); ta.lastXI = m.lineup.away.starters; }
+  if (fH) th.lastForm = fH; if (fA) ta.lastForm = fA;
+  const hk = [m.homeId, m.awayId].sort().join('|'); (H2H[hk] = H2H[hk] || []).push({ homeId: m.homeId, hg, ag });
+  if (fH && fA) { const a = FM[fH + '|' + fA] = FM[fH + '|' + fA] || { n: 0, pts: 0 }; a.n++; a.pts += pH; const b = FM[fA + '|' + fH] = FM[fA + '|' + fH] || { n: 0, pts: 0 }; b.n++; b.pts += pA; }
+  const tc = cH && cA ? cH.y + cA.y + 2 * (cH.r + cA.r) : null;
+  if (m.referee) { const r = REF[m.referee] = REF[m.referee] || { n: 0, hw: 0, cards: 0, cn: 0 }; r.n++; r.hw += hg > ag ? 1 : 0; if (tc != null) { r.cards += tc; r.cn++; } }
+  lg.n++; lg.hg += hg; lg.ag += ag; lg.home += hg > ag ? 1 : 0; lg.draw += hg === ag ? 1 : 0; if (tc != null) { lg.cards += tc; lg.cn++; }
+}
+function poissonLams(th, ta, lg) {
+  const LH = lg.n > 30 ? lg.hg / lg.n : 1.45, LA = lg.n > 30 ? lg.ag / lg.n : 1.12, L = (LH + LA) / 2;
+  const r = (arr, fn) => { const a = arr.slice(-12); if (!a.length) return 1; let s = 0, w = 0; a.forEach((q, i) => { const ww = Math.pow(0.9, a.length - 1 - i); s += fn(q) * ww; w += ww; }); return ((s / w) * w + L * 3) / (w + 3) / L; };
+  return [LH * r(th.hist, q => q.gf) * r(ta.hist, q => q.ga), LA * r(ta.hist, q => q.gf) * r(th.hist, q => q.ga)];
+}
+function buildFeatures(list) {
+  const T = {}, H2H = {}, FM = {}, REF = {}, lg = { n: 0, hg: 0, ag: 0, home: 0, draw: 0, cards: 0, cn: 0 };
+  const get = id => T[id] || (T[id] = newTeam());
+  const rows = [];
+  for (const m of list) {
+    const th = get(m.homeId), ta = get(m.awayId);
+    for (const t of [th, ta]) { if (t.season && t.season !== m.season) t.elo = 1500 + (t.elo - 1500) * 0.75; t.season = m.season; }
+    const done = m.status === 'FT' && m.hg != null && m.ag != null;
+    rows.push({ m, x: featuresFor(m, th, ta, H2H, FM, REF, lg), lam: poissonLams(th, ta, lg), label: done ? (m.hg > m.ag ? 0 : m.hg === m.ag ? 1 : 2) : null, enough: th.hist.length >= 3 && ta.hist.length >= 3 });
+    if (done) updateState(m, th, ta, H2H, FM, REF, lg);
+  }
+  return { rows, lg };
+}
+function standardize(rows) {
+  const F = FEATS.length, mu = Array(F).fill(0), sd = Array(F).fill(1);
+  for (let j = 0; j < F; j++) { const v = rows.map(r => r.x.vec[j]).filter(x => x != null && isFinite(x)); if (v.length < 10) continue; const m = avg(v); mu[j] = m; sd[j] = Math.sqrt(avg(v.map(x => (x - m) ** 2))) || 1; }
+  return { mu, sd };
+}
+const zvec = (vec, n) => vec.map((v, j) => v == null || !isFinite(v) ? 0 : clamp((v - n.mu[j]) / n.sd[j], -4, 4));
+function softmax3(z) { const m = Math.max(z[0], z[1], z[2]); const e = z.map(v => Math.exp(v - m)); const s = e[0] + e[1] + e[2]; return [e[0] / s, e[1] / s, e[2] / s]; }
+
+/* 階層モデル
+   logit_c = W_c・z + b_c                       … リーグ共通の重み（全要素）
+   s       = Σ_g (β_g+u_{H,g})… のうち u の部分 = Σ_g u_{H,g}・v_{H,g} − u_{A,g}・v_{A,g}
+   logit_H += s, logit_A −= s                   … チーム固有のずれ（勝ち/負け方向）
+   u_{t,g} ~ N(0, τ_g²)  → 罰則 Σu²/(2τ_g²) を付けた MAP 推定。τ_g は検証データ＋経験ベイズで決める */
+const TGROUPS = [
+  { k: 'home', name: 'ホームでの強さ', feat: null, mode: 'raw', unit: 'ホーム試合で' },
+  { k: 'xi', name: '主力の先発への依存', feat: 'xi', mode: 'z', minSd: 0.08, unit: '主力度+1SDで' },
+  { k: 'rest', name: '休養日数への感度', feat: 'rest', mode: 'z', minSd: 2, unit: '休養+1SDで' },
+  { k: 'fm', name: '布陣相性への感度', feat: 'fm', mode: 'z', minSd: 0.15, unit: '相性+1SDで' },
+  { k: 'rain', name: '雨・雪での強さ', feat: 'rain', mode: 'raw', unit: '雨の試合で' },
+  { k: 'heat', name: '暑さでの強さ', feat: 'heat', mode: 'scale', minSd: 2, unit: '暑さ+1SDで' },
+  { k: 'cold', name: '寒さでの強さ', feat: 'cold', mode: 'scale', minSd: 2, unit: '寒さ+1SDで' },
+];
+const NG = TGROUPS.length, ZERO_G = Array(NG).fill(0);
+function standardizeSide(rows) {
+  return TGROUPS.map((g, i) => {
+    if (g.mode === 'raw') return { mu: 0, sd: 1 };
+    const v = rows.flatMap(r => [r.x.side.h[i], r.x.side.a[i]]).filter(x => x != null && isFinite(x));
+    if (v.length < 10) return { mu: 0, sd: 1 };
+    const mu = g.mode === 'z' ? avg(v) : 0; return { mu, sd: Math.max(g.minSd || 0, Math.sqrt(avg(v.map(x => (x - mu) ** 2))) || 1) };
+  });
+}
+function zside(side, sn) { const f = arr => arr.map((v, i) => v == null || !isFinite(v) ? 0 : clamp((v - sn[i].mu) / sn[i].sd, -2.5, 2.5)); return { h: f(side.h), a: f(side.a) }; }
+function sampleOf(r, M) { return { z: zvec(r.x.vec, M.norm), sv: zside(r.x.side, M.snorm), hid: r.m.homeId, aid: r.m.awayId }; }
+// offGroup: -2 = チーム固有分すべて有効, -1 = すべて無効, g = グループ g だけ無効
+function teamTerm(U, s, off) { const uh = U[s.hid] || ZERO_G, ua = U[s.aid] || ZERO_G; let t = 0; for (let g = 0; g < NG; g++) if (g !== off) t += uh[g] * s.sv.h[g] - ua[g] * s.sv.a[g]; return t; }
+function probsOf(M, s, offShared = -1, offGroup = -2) {
+  const F = s.z.length; const t = offGroup === -1 ? 0 : teamTerm(M.U, s, offGroup);
+  const z = M.W.map(r => { let v = r[F]; for (let j = 0; j < F; j++) if (j !== offShared) v += r[j] * s.z[j]; return v; });
+  z[0] += t; z[2] -= t; return softmax3(z);
+}
+function trainHier(S, y, w, lam, lamG, init, iters) {
+  const F = S[0].z.length, W = init ? init.W.map(r => r.slice()) : [0, 1, 2].map(() => Array(F + 1).fill(0)), U = {};
+  const useU = lamG.some(l => l < 1e5);
+  S.forEach(s => { for (const id of [s.hid, s.aid]) if (!U[id]) U[id] = useU && init?.U?.[id] ? init.U[id].slice() : Array(NG).fill(0); });
+  const ids = Object.keys(U), M = { W, U };
+  const mW = W.map(r => r.map(() => 0)), vW = W.map(r => r.map(() => 0)), mU = {}, vU = {}; ids.forEach(id => { mU[id] = Array(NG).fill(0); vU[id] = Array(NG).fill(0); });
+  const sw = w.reduce((a, b) => a + b, 0), lr = 0.05;
+  for (let it = 1; it <= iters; it++) {
+    const G = W.map(r => r.map(() => 0)), GU = {}; if (useU) ids.forEach(id => GU[id] = Array(NG).fill(0));
+    for (let n = 0; n < S.length; n++) {
+      const s = S[n], p = probsOf(M, s), yy = y[n];
+      for (let c = 0; c < 3; c++) { const g = (p[c] - (yy === c ? 1 : 0)) * w[n], Gc = G[c]; for (let j = 0; j < F; j++) Gc[j] += g * s.z[j]; Gc[F] += g; }
+      if (useU) { const ds = ((p[0] - (yy === 0 ? 1 : 0)) - (p[2] - (yy === 2 ? 1 : 0))) * w[n]; const gh = GU[s.hid], ga = GU[s.aid]; for (let g = 0; g < NG; g++) { gh[g] += ds * s.sv.h[g]; ga[g] -= ds * s.sv.a[g]; } }
+    }
+    const b1 = 1 - .9 ** it, b2 = 1 - .999 ** it;
+    const step = (P, Mm, Vv, j, g) => { Mm[j] = .9 * Mm[j] + .1 * g; Vv[j] = .999 * Vv[j] + .001 * g * g; P[j] -= lr * (Mm[j] / b1) / (Math.sqrt(Vv[j] / b2) + 1e-8); };
+    for (let c = 0; c < 3; c++) for (let j = 0; j <= F; j++) step(W[c], mW[c], vW[c], j, G[c][j] / sw + (j < F ? lam * W[c][j] : 0));
+    if (useU) ids.forEach(id => { for (let g = 0; g < NG; g++) if (lamG[g] < 1e5) step(U[id], mU[id], vU[id], g, GU[id][g] / sw + lamG[g] * U[id][g]); });
+  }
+  return M;
+}
+function evalSet(M, S, y, offG = -2) { let ll = 0, acc = 0, br = 0; S.forEach((s, i) => { const p = probsOf(M, s, -1, offG); ll -= Math.log(Math.max(p[y[i]], 1e-9)); if (p.indexOf(Math.max(...p)) === y[i]) acc++; br += p.reduce((t, v, c) => t + (v - (c === y[i] ? 1 : 0)) ** 2, 0); }); const n = S.length || 1; return { ll: ll / n, acc: acc / n, brier: br / n }; }
+function fitModel(rows) {
+  const tr = rows.filter(r => r.label != null && r.enough); if (tr.length < 60) return null;
+  const ctx = { norm: standardize(tr), snorm: standardizeSide(tr) }; const last = tr[tr.length - 1].m.ko;
+  const S = tr.map(r => sampleOf(r, ctx)), y = tr.map(r => r.label), w = tr.map(r => Math.exp(-(last - r.m.ko) / DAY / 500));
+  const cut = Math.floor(tr.length * 0.8);
+  const St = S.slice(0, cut), yt = y.slice(0, cut), wt = w.slice(0, cut), Sv = S.slice(cut), yv = y.slice(cut);
+  const swt = wt.reduce((a, b) => a + b, 0), swa = w.reduce((a, b) => a + b, 0);
+  // 1) リーグ共通の重みだけのモデル（比較用・初期値）。共通部分の正則化の強さも検証データで選ぶ
+  let Ms = null, metShared = null, LAM = 0.1;
+  for (const lam of [0.1, 0.3, 1]) { const m = trainHier(St, yt, wt, lam, Array(NG).fill(1e6), null, 300); const e = evalSet(m, Sv, yv); if (!metShared || e.ll < metShared.ll) { Ms = m; metShared = e; LAM = lam; } }
+  // 2) チーム差の事前分布の幅 τ を検証データで選ぶ
+  let best = null;
+  for (const tau of [0.08, 0.15, 0.3, 0.5]) { const lamG = Array(NG).fill(1 / (swt * tau * tau)); const Mh = trainHier(St, yt, wt, LAM, lamG, Ms, 200); const ll = evalSet(Mh, Sv, yv).ll; if (!best || ll < best.ll) best = { tau, ll, Mh, lamG }; }
+  // 3) 要素ごとの τ_g を経験ベイズで更新（推定されたずれの散らばりから）
+  let Mh = best.Mh, lamG = best.lamG, taus = Array(NG).fill(best.tau);
+  for (let r = 0; r < 2; r++) {
+    const ids = Object.keys(Mh.U);
+    const nt = TGROUPS.map((g, gi) => clamp(Math.sqrt((ids.reduce((a, id) => a + Mh.U[id][gi] ** 2, 0) + best.tau ** 2) / (ids.length + 1)), best.tau / 4, best.tau * 2));
+    const lg2 = nt.map(t => 1 / (swt * t * t)); const M2 = trainHier(St, yt, wt, LAM, lg2, Mh, 200);
+    if (evalSet(M2, Sv, yv).ll <= best.ll + 0.002) { Mh = M2; lamG = lg2; taus = nt; } else break;
+  }
+  const met = evalSet(Mh, Sv, yv);
+  const freq = [0, 1, 2].map(c => (yt.filter(v => v === c).length + 1) / (cut + 3));
+  const base = { ll: avg(yv.map(v => -Math.log(freq[v]))), acc: avg(yv.map(v => v === freq.indexOf(Math.max(...freq)) ? 1 : 0)), brier: avg(yv.map(v => freq.reduce((s, p, c) => s + (p - (c === v ? 1 : 0)) ** 2, 0))) };
+  const rnd = mulberry32(7);
+  const imp = FEATS.map((f, j) => { let d = 0; for (let rep = 0; rep < 3; rep++) { const col = Sv.map(s => s.z[j]); for (let i = col.length - 1; i > 0; i--) { const k = Math.floor(rnd() * (i + 1));[col[i], col[k]] = [col[k], col[i]]; } d += evalSet(Mh, Sv.map((s, i) => { const z = s.z.slice(); z[j] = col[i]; return { ...s, z }; }), yv).ll - met.ll; } return d / 3; });
+  const gimp = TGROUPS.map((g, gi) => evalSet(Mh, Sv, yv, gi).ll - met.ll);
+  const bins = Array.from({ length: 10 }, () => ({ n: 0, p: 0, o: 0 })); Sv.forEach((s, i) => { const p = probsOf(Mh, s)[0]; const b = bins[Math.min(9, Math.floor(p * 10))]; b.n++; b.p += p; b.o += yv[i] === 0 ? 1 : 0; });
+  // 4) 全データで学習し直す（罰則は同じ τ_g になるよう重み合計で換算）
+  const Mf = trainHier(S, y, w, LAM, taus.map(t => 1 / (swa * t * t)), Mh, 300);
+  const cover = FEATS.map((f, j) => tr.filter(r => r.x.vec[j] != null && isFinite(r.x.vec[j])).length / tr.length);
+  const games = {}; tr.forEach(r => { games[r.m.homeId] = (games[r.m.homeId] || 0) + 1; games[r.m.awayId] = (games[r.m.awayId] || 0) + 1; });
+  return { W: Mf.W, U: Mf.U, norm: ctx.norm, snorm: ctx.snorm, met, metShared, base, imp, gimp, taus, tau0: best.tau, lam: LAM, games, calib: bins.filter(b => b.n >= 5).map(b => ({ p: b.p / b.n, o: b.o / b.n, n: b.n })), nTrain: cut, nVal: tr.length - cut, nAll: tr.length, cover, trainedAt: Date.now() };
+}
+// チームのずれ u を「平均的な試合での (勝率 − 敗率) の変化」[pt] に換算
+function teamEffectPt(M, u) { const F = M.W[0].length - 1; const b = M.W.map(r => r[F]); const p0 = softmax3(b), p = softmax3([b[0] + u, b[1], b[2] - u]); return ((p[0] - p[2]) - (p0[0] - p0[2])) * 100; }
+function pois(k, l) { let p = Math.exp(-l); for (let i = 1; i <= k; i++) p *= l / i; return p; }
+function scoreMatrix(lh, la, mx = 7) { const M = []; for (let i = 0; i <= mx; i++) { M.push([]); for (let j = 0; j <= mx; j++) M[i].push(pois(i, lh) * pois(j, la)); } return M; }
+const cls = (i, j) => i > j ? 0 : i === j ? 1 : 2;
+function outcomeOf(M) { const s = [0, 0, 0]; M.forEach((r, i) => r.forEach((v, j) => s[cls(i, j)] += v)); return s; }
+function topScores(cells, n = 6) { return cells.slice().sort((a, b) => b.p - a.p).slice(0, n); }
+
+// 試合前予測: ロジスティック回帰で勝敗確率、ポアソンでスコア分布（勝敗確率に合わせて再配分）
+function predictPre(row) {
+  const Mo = App.model; if (!Mo) return null;
+  const s = sampleOf(row, Mo); const probs = probsOf(Mo, s);
+  const SM = scoreMatrix(row.lam[0], row.lam[1]); const oc = outcomeOf(SM);
+  const cells = []; SM.forEach((r, i) => r.forEach((v, j) => cells.push({ h: i, a: j, p: oc[cls(i, j)] > 0 ? v * probs[cls(i, j)] / oc[cls(i, j)] : 0 })));
+  return { probs, lam: row.lam, s, cells, top: topScores(cells), row };
+}
+// ライブ予測: 現スコア + 残り時間の得点をポアソンで。退場・枠内シュートの偏りで補正し、序盤ほど試合前モデルに寄せる
+function predictLive(pre, s) {
+  const minute = s.status === 'HT' ? 45 : (s.minute || 0); const remain = clamp((94 - minute) / 94, 0, 1);
+  let mh = Math.pow(0.72, s.redH || 0) * Math.pow(1.18, s.redA || 0), ma = Math.pow(0.72, s.redA || 0) * Math.pow(1.18, s.redH || 0);
+  if (minute >= 15 && s.sotH != null && s.sotA != null && s.sotH + s.sotA >= 3) { const sh = s.sotH / (s.sotH + s.sotA); mh *= 1 + 0.5 * (sh - .5); ma *= 1 + 0.5 * (.5 - sh); }
+  const R = scoreMatrix(pre.lam[0] * remain * mh, pre.lam[1] * remain * ma, 8);
+  const pp = outcomeOf(scoreMatrix(pre.lam[0], pre.lam[1])); const adj = [0, 1, 2].map(c => Math.pow(pre.probs[c] / Math.max(pp[c], 1e-6), remain));
+  const map = {}; R.forEach((r, i) => r.forEach((v, j) => { const H = s.hg + i, A = s.ag + j, k = H + '-' + A; map[k] = (map[k] || 0) + v * adj[cls(H, A)]; }));
+  const tot = Object.values(map).reduce((a, b) => a + b, 0);
+  const cells = Object.entries(map).map(([k, v]) => { const [h, a] = k.split('-').map(Number); return { h, a, p: v / tot }; });
+  const probs = [0, 0, 0]; cells.forEach(c => probs[cls(c.h, c.a)] += c.p);
+  return { probs, cells, top: topScores(cells), remain };
+}
+function snapOf(m) { return { status: m.status, minute: m.minute, hg: m.hg ?? 0, ag: m.ag ?? 0, redH: m.cards?.home?.r || 0, redA: m.cards?.away?.r || 0, sotH: m.stats?.home?.sot, sotA: m.stats?.away?.sot }; }
+// 各要素の寄与 = その要素を外したときとの確率差。リーグ共通分（値を平均に）とチーム固有分（ずれ u を0に）を分けて出す
+function contributions(pre) {
+  const M = App.model, s = pre.s, P = pre.probs;
+  const d = q => ({ dH: P[0] - q[0], dD: P[1] - q[1], dA: P[2] - q[2] });
+  const gi = {}; TGROUPS.forEach((g, i) => gi[g.feat || g.k] = i);
+  const items = FEATS.map((f, j) => { const g = gi[f.k]; return { key: f.k, name: f.name, fmt: f.fmt, raw: pre.row.x.raw[f.k], hasVal: s.z[j] !== 0, sh: d(probsOf(M, s, j)), tm: g != null ? d(probsOf(M, s, -1, g)) : null }; });
+  items.push({ key: 'home', name: 'ホームアドバンテージ（チーム差）', fmt: null, raw: null, hasVal: true, sh: { dH: 0, dD: 0, dA: 0 }, tm: d(probsOf(M, s, -1, gi.home)) });
+  items.forEach(it => { it.dH = it.sh.dH + (it.tm?.dH || 0); it.dD = it.sh.dD + (it.tm?.dD || 0); it.dA = it.sh.dA + (it.tm?.dA || 0); });
+  return items;
+}
+/* 予測ログ: キックオフ3時間前〜キックオフまでの間、処理のたびに最新の試合前予測で上書きし、キックオフ後は二度と書き換えない。
+   試合終了後に答え合わせ（的中・対数損失・RPS・ブライア）。試合中のライブ補正もこの固定値を起点にする */
+const LOG_WINDOW = 3 * 3600e3;
+function rps(p, y) { const o = [0, 0, 0]; o[y] = 1; return 0.5 * ((p[0] - o[0]) ** 2 + (p[0] + p[1] - o[0] - o[1]) ** 2); }
+function scoreOf(p, y) { return { ll: -Math.log(Math.max(p[y], 1e-9)), rps: rps(p, y), brier: p.reduce((t, v, c) => t + (v - (c === y ? 1 : 0)) ** 2, 0), hit: p.indexOf(Math.max(...p)) === y }; }
+function baseProbs() { const lg = App.feat?.lg; if (!lg || lg.n < 30) return [0.43, 0.25, 0.32]; const H = lg.home / lg.n, D = lg.draw / lg.n; return [H, D, 1 - H - D]; }
+function freezeEntry(m, pre) {
+  return { at: Date.now(), ko: m.ko, probs: pre.probs, lam: pre.lam, top: pre.top.slice(0, 6), base: baseProbs(), hl: m.hlPre || null,
+    modelAt: App.model?.trainedAt || null, nTrain: App.model?.nAll || 0, hasLineup: !!(m.lineup?.home && m.lineup?.away), hasWeather: !!m.weather, referee: m.referee || null,
+    contrib: contributions(pre).map(c => ({ key: c.key, name: c.name, valTxt: c.key === 'home' ? '' : c.hasVal && c.raw != null && isFinite(c.raw) ? c.fmt(c.raw) : 'データなし', sh: { dH: c.sh.dH }, tm: c.tm ? { dH: c.tm.dH } : null, dH: c.dH, dD: c.dD, dA: c.dA })) };
+}
+function updatePredLog(now) {
+  if (!App.model) return; const L = App.store.predLog = App.store.predLog || {};
+  for (const m of Object.values(App.store.matches)) {
+    if (!m.ko || m.status !== 'NS' || m.ko <= now || m.ko - now > LOG_WINDOW) continue;
+    const row = App.rowById[m.id]; if (!row) continue; const pre = predictPre(row); if (!pre) continue;
+    L[m.id] = freezeEntry(m, pre);
+  }
+  for (const [id, e] of Object.entries(L)) {
+    const m = App.store.matches[id]; if (!m || e.graded || m.status !== 'FT' || m.hg == null) continue;
+    const y = cls(m.hg, m.ag); e.graded = { y, hg: m.hg, ag: m.ag, model: scoreOf(e.probs, y), base: scoreOf(e.base, y), hl: e.hl ? scoreOf(e.hl, y) : null, exact: e.top[0] && e.top[0].h === m.hg && e.top[0].a === m.ag, top3: e.top.slice(0, 3).some(t => t.h === m.hg && t.a === m.ag) };
+  }
+}
+// キックオフから試合終了（またはキックオフ後130分）までの試合があるか
+function inMatchWindow(now) { return Object.values(App.store.matches).some(m => m.ko && m.ko <= now && now <= m.ko + 130 * MIN && m.status !== 'FT' && m.status !== 'PST'); }
+function currentPrediction(m) {
+  const row = App.rowById[m.id]; const lg = App.store.predLog?.[m.id]; const started = m.status !== 'NS' || (m.ko && m.ko <= Date.now());
+  let pre = row ? predictPre(row) : null;
+  if (lg && started) pre = { ...(pre || {}), probs: lg.probs, lam: lg.lam, top: lg.top, frozen: lg };
+  if (!pre) return null;
+  if ((m.status === 'LIVE' || m.status === 'HT' || m.status === 'FT') && m.hg != null) { const lv = predictLive(pre, snapOf(m)); return { pre, now: lv, live: true }; }
+  return { pre, now: pre, live: false };
+}
+
+/* ---------- 5. Scheduler ---------- */
+// 試合ごとの更新スロット。at は キックオフからの分（実時間）。前後半間15分のハーフタイムを考慮
+const SLOT_DEFS = [
+  { kind: 'lineup', label: 'スタメン', off: -40, prio: 2 },
+  { kind: 'pre', label: '試合前', off: -38, prio: 3 },
+  { kind: 'live', label: "15'", off: 15, prio: 9 },
+  { kind: 'live', label: "30'", off: 30, prio: 7 },
+  { kind: 'live', label: 'HT', off: 52, prio: 4 },
+  { kind: 'live', label: "60'", off: 77, prio: 6 },
+  { kind: 'live', label: "75'", off: 92, prio: 5 },
+  { kind: 'live', label: "90'", off: 107, prio: 8 },
+  { kind: 'final', label: '結果', off: 122, prio: 1 },
+];
+const isApi = () => CFG.mode === 'api';
+function log(msg, cls) { const L = App.store.meta.log = App.store.meta.log || []; L.push({ t: Date.now(), msg, cls }); if (L.length > 200) L.splice(0, L.length - 200); }
+function mergeMatch(n) {
+  const S = App.store.matches; const o = S[n.id] || (S[n.id] = {});
+  for (const [k, v] of Object.entries(n)) { if (v == null) continue; if (k === 'detail') o.detail = o.detail || v; else o[k] = v; }
+  return o;
+}
+function todaysMatches(day) { return Object.values(App.store.matches).filter(m => m.ko && jstDay(m.ko) === day && m.status !== 'PST').sort((a, b) => a.ko - b.ko); }
+function ensurePlan(day) {
+  const meta = App.store.meta; if (meta.plan && meta.plan.day === day) return;
+  const ms = todaysMatches(day); const N = ms.length;
+  const firstSlot = N ? Math.min(...ms.map(m => m.ko)) + Math.min(...SLOT_DEFS.map(d => d.off)) * MIN : Date.now();
+  const usedThere = quotaDay(firstSlot) === quotaDay(Date.now()) ? (App.quota.used || 0) : 0;   // リセット前に作る計画は、リセット後の100回を前提にする
+  const per = N ? Math.min(CFG.perMatchCap, SLOT_DEFS.length, Math.floor((CFG.daily - CFG.reserve - usedThere) / N)) : 0;
+  const keep = SLOT_DEFS.slice().sort((a, b) => a.prio - b.prio).slice(0, Math.max(0, per));
+  const slots = {};
+  ms.forEach(m => { slots[m.id] = SLOT_DEFS.filter(d => keep.includes(d)).map(d => ({ kind: d.kind, label: d.label, at: m.ko + d.off * MIN, state: 'pending' })); });
+  meta.plan = { day, perMatch: per, n: N, slots, createdAt: Date.now() };
+  if (N) log(`本日のJ1は${N}試合。1試合あたり${per}回（${keep.map(k => k.label).join('・')}）の更新を割り当て${usedThere ? '' : `（${resetLabel()} のリセット後の回数から確保）`}`);
+}
+function remainingPlanned() { const p = App.store.meta.plan; if (!p) return 0; const until = nextReset(); return Object.values(p.slots).flat().filter(s => s.state === 'pending' && s.at < until).length; }
+async function fetchToday(day) {
+  const r = await App.provider.listMatches({ date: day, season: CFG.currentSeason }, 'fixtures');
+  r.matches.forEach(mergeMatch); App.store.meta.fixturesDay = day; App.dirty = true;
+  log(`${day} の日程を取得（${r.matches.length}試合）`);
+}
+async function execSlot(m, s) {
+  const P = App.provider;
+  try {
+    if (s.kind === 'lineup') {
+      const lu = await P.lineups(m.id, s.at, 'lineup');
+      if (lu.home || lu.away) { m.lineup = { ...(m.lineup || {}), ...(lu.home ? { home: lu.home } : {}), ...(lu.away ? { away: lu.away } : {}) }; log(`${m.homeName} vs ${m.awayName}: スタメン取得（${lu.home?.formation || '?'} vs ${lu.away?.formation || '?'}）`); }
+      else log(`${m.homeName} vs ${m.awayName}: スタメン未発表`);
+    } else {
+      const d = await P.matchDetail(m.id, s.at, s.kind);
+      mergeMatch(d);
+      if (s.kind !== 'pre') { m.live = m.live || []; m.live.push({ at: s.at, label: s.label, ...snapOf(m) }); }
+      log(`${m.homeName} vs ${m.awayName}: ${s.label} 更新 ${m.status === 'NS' ? '試合前' : (m.hg ?? '-') + '-' + (m.ag ?? '-')}`);
+      if (s.kind === 'final') {
+        if (m.status === 'FT') App.retrain = true;
+        else if (!s.retried && App.quota.left() > remainingPlanned()) { const plan = App.store.meta.plan; plan.slots[m.id].push({ kind: 'final', label: '結果(再)', at: Date.now() + 20 * MIN, state: 'pending', retried: true }); }
+      }
+    }
+    s.state = 'done'; s.doneAt = Date.now(); App.dirty = true;
+  } catch (e) { s.state = 'failed'; log(`${m.homeName} vs ${m.awayName}: ${s.label} 失敗 – ${e.message}`, 'err'); }
+}
+async function runDueSlots(now) {
+  const plan = App.store.meta.plan; if (!plan) return;
+  for (const [id, slots] of Object.entries(plan.slots)) {
+    const m = App.store.matches[id]; if (!m) continue;
+    const due = slots.filter(s => s.state === 'pending' && s.at <= now); if (!due.length) continue;
+    let run = due;
+    if (isApi()) {
+      // アプリを閉じていた間の古いライブ枠は最新の1つだけ実行して節約
+      const lives = due.filter(s => s.kind === 'live'); const keep = new Set(due.filter(s => s.kind !== 'live')); if (lives.length) keep.add(lives[lives.length - 1]);
+      if (m.status === 'FT') keep.forEach(s => { if (s.kind !== 'final') keep.delete(s); });
+      due.forEach(s => { if (!keep.has(s)) s.state = 'skipped'; }); run = due.filter(s => keep.has(s));
+    }
+    for (const s of run) { await execSlot(m, s); if (isApi()) await sleep(1200); }
+  }
+}
+function backfillStats() {
+  const ms = Object.values(App.store.matches); const fin = ms.filter(m => m.status === 'FT');
+  const seasons = CFG.seasons.split(',').map(s => s.trim()).filter(Boolean);
+  return { total: ms.length, fin: fin.length, detail: fin.filter(m => m.detail).length, lineup: fin.filter(m => m.lineup?.home || m.lineupTried).length, seasons: seasons.map(s => ({ s, ...(App.store.meta.listed[s] || { offset: 0, total: null, done: false }) })) };
+}
+function nextBackfillStep() {
+  const meta = App.store.meta; const seasons = CFG.seasons.split(',').map(s => s.trim()).filter(Boolean);
+  for (const season of seasons) {
+    const L = meta.listed[season] = meta.listed[season] || { offset: 0, total: null, done: false };
+    if (season === CFG.currentSeason && L.done && Date.now() - (L.at || 0) > 3 * DAY) { L.offset = 0; L.done = false; }
+    if (!L.done) return async () => { const r = await App.provider.listMatches({ season, offset: L.offset }, 'list'); r.matches.forEach(mergeMatch); L.offset += 100; L.total = r.total; if (L.offset >= r.total || !r.matches.length) { L.done = true; L.at = Date.now(); } log(`${season}シーズンの日程・結果を取得（${Math.min(L.offset, r.total)}/${r.total}）`); App.retrain = true; };
+  }
+  const today = jstDay(Date.now());
+  const stale = Object.values(App.store.matches).filter(m => (m.status === 'NS' || m.status === 'LIVE' || m.status === 'HT') && jstDay(m.ko) !== today && m.ko < Date.now() - 3 * 3600e3 && !m.detailTried).sort((a, b) => b.ko - a.ko)[0];
+  if (stale) return async () => { const d = await App.provider.matchDetail(stale.id, null, 'history'); stale.detailTried = true; mergeMatch(d); App.retrain = true; };
+  const fin = Object.values(App.store.matches).filter(m => m.status === 'FT' && jstDay(m.ko) !== today).sort((a, b) => b.ko - a.ko);
+  const needD = m => !m.detail && !m.detailTried, needL = m => !m.lineup?.home && !m.lineupTried;
+  const nx = fin.find(m => needD(m) || needL(m));
+  if (!nx) return null;
+  if (needD(nx)) return async () => { const d = await App.provider.matchDetail(nx.id, null, 'history'); nx.detailTried = true; mergeMatch(d); App.retrain = true; };
+  return async () => { const lu = await App.provider.lineups(nx.id, null, 'hlineup'); nx.lineupTried = true; if (lu.home || lu.away) nx.lineup = lu; App.retrain = true; };
+}
+async function backfill() {
+  let n = 0;
+  while (n < 12) {
+    if (App.quota.blocked()) break;
+    const surplus = App.quota.left() - remainingPlanned() - CFG.reserve; if (surplus <= 0) break;
+    const step = nextBackfillStep(); if (!step) break;
+    try { await step(); } catch (e) { log('過去データ取得失敗 – ' + e.message, 'err'); break; }
+    n++; await sleep(1200);
+  }
+}
+async function tick() {
+  if (App.busy) return; App.busy = true;
+  try {
+    if (CFG.mode === 'cloud') return;
+    if (isApi() && (!CFG.apiKey || !CFG.leagueId)) return;
+    if (isApi() && App.quota.blocked()) return;
+    const now = Date.now(), day = jstDay(now);
+    App.quota.roll();
+    if (App.store.meta.fixturesDay !== day) await fetchToday(day);
+    ensurePlan(day);
+    await runDueSlots(now);
+    if (isApi()) await backfill();
+  } catch (e) { log('エラー: ' + e.message, 'err'); }
+  finally {
+    App.busy = false;
+    const want = App.retrain || App.retrainDeferred;
+    if (want && App.model && inMatchWindow(Date.now())) {
+      // 試合中は重みを固定（特徴量だけ更新）。試合がすべて終わった最初の処理でまとめて再学習する
+      if (!App.retrainDeferred) log('試合中のため再学習を保留');
+      App.retrainDeferred = true; if (App.retrain || App.dirty || !App.feat) recompute(false);
+    } else if (want || App.dirty || !App.feat) { if (App.retrainDeferred && want) log('保留していた再学習を実行'); recompute(want || !App.model); App.retrainDeferred = false; }
+    App.retrain = App.dirty = false;
+    try { updatePredLog(Date.now()); } catch (e) { log('予測ログの更新に失敗 – ' + e.message, 'err'); }
+    if (isApi()) IDB.set('store', App.store);
+    render();
+  }
+}
+
+/* ---------- App state ---------- */
+const App = { provider: null, quota: null, store: null, model: null, feat: null, rowById: {}, view: 'predict', dayTab: 'today', openId: null, busy: false };
+function emptyStore() { return { matches: {}, predLog: {}, meta: { listed: {}, log: [] } }; }
+function recompute(retrain) {
+  const list = Object.values(App.store.matches).filter(m => m.ko && m.homeId && m.awayId).sort((a, b) => a.ko - b.ko);
+  App.feat = buildFeatures(list); App.rowById = {}; App.feat.rows.forEach(r => App.rowById[r.m.id] = r);
+  if (retrain || !App.model) App.model = fitModel(App.feat.rows);
+}
+
+/* ---------- 6. UI ---------- */
+const VIEWS = ['predict', 'factors', 'data', 'config'];
+function route() { const v = location.hash.slice(1); App.view = VIEWS.includes(v) ? v : 'predict'; render(); }
+function statusLabel(m) {
+  if (m.status === 'FT') return h('span', { class: 'st ft' }, '試合終了');
+  if (m.status === 'HT') return h('span', { class: 'st live' }, 'ハーフタイム');
+  if (m.status === 'LIVE') return h('span', { class: 'st live' }, `LIVE ${m.minute ?? ''}'`);
+  if (m.status === 'PST') return h('span', { class: 'st' }, '延期・中止');
+  return h('span', { class: 'st' }, fmtTime(m.ko) + ' 開始');
+}
+function nextSlot(m) { const p = App.store.meta.plan; const s = p?.slots?.[m.id]?.find(x => x.state === 'pending'); return s || null; }
+function pbar(probs) { return h('div', { class: 'pbar', role: 'img', 'aria-label': `ホーム勝利${pct(probs[0])}、引き分け${pct(probs[1])}、アウェイ勝利${pct(probs[2])}` }, ['h', 'd', 'a'].map((c, i) => h('span', { class: c, style: `flex-basis:${probs[i] * 100}%` }, probs[i] > 0.09 ? pct(probs[i]) : ''))); }
+function topFactor(pre) { const c = contributions(pre).sort((a, b) => Math.abs(b.dH - b.dA) - Math.abs(a.dH - a.dA))[0]; if (!c) return null; return `${c.name}（${c.dH - c.dA > 0 ? 'ホーム' : 'アウェイ'}寄り）`; }
+
+function matchCard(m) {
+  const pr = currentPrediction(m); const live = m.status === 'LIVE' || m.status === 'HT'; const ft = m.status === 'FT';
+  const scoreEl = m.hg != null && m.status !== 'NS' ? h('div', { class: 'score' }, `${m.hg} - ${m.ag}`) : h('div', { class: 'score pending' }, 'vs');
+  const foot = [];
+  if (pr) {
+    const t = (ft ? pr.pre : pr.now).top[0]; foot.push(h('span', null, (live ? '最終スコア予測 ' : ft ? '試合前の最有力 ' : '最有力 '), h('b', { class: 'num' }, `${t.h}-${t.a}`), ` (${pct(t.p, 1)})`));
+    if (!pr.live && pr.pre.s) { const tf = topFactor(pr.pre); if (tf) foot.push(h('span', null, '主因 ', h('b', null, tf))); }
+    if (m.status === 'NS' && App.store.predLog?.[m.id]) foot.push(h('span', null, '記録中（キックオフで固定）'));
+    if (m.status === 'FT') { const pick = pr.pre.probs.indexOf(Math.max(...pr.pre.probs)); const act = cls(m.hg, m.ag); const rec = !!pr.pre.frozen; foot.push(h('span', { class: pick === act ? 'hit' : 'miss' }, (pick === act ? '的中' : '外れ') + (rec ? '（キックオフ時の記録）' : '（参考: 現モデルで後から判定）'))); }
+  }
+  const ns = nextSlot(m); if (ns && m.status !== 'FT') foot.push(h('span', null, '次回更新 ', h('b', { class: 'num' }, fmtTime(ns.at)), ` (${ns.label})`));
+  const lastSnap = m.live?.at(-1); if (lastSnap && live) foot.push(h('span', null, `${lastSnap.label}時点のデータ`));
+  return h('button', { class: 'card' + (live ? ' is-live' : ''), onclick: () => openDetail(m.id) },
+    h('div', { class: 'mhead' }, h('span', null, `${m.round || ''} ${m.venue ? '・' + m.venue : ''}`), statusLabel(m)),
+    h('div', { class: 'teams' }, h('div', { class: 'tname' }, h('small', null, 'HOME'), m.homeName), scoreEl, h('div', { class: 'tname away' }, h('small', null, 'AWAY'), m.awayName)),
+    pr ? pbar(ft ? pr.pre.probs : pr.now.probs) : h('div', { class: 'sub' }, '学習データが不足しているため予測できません（データ収集タブを参照）'),
+    foot.length ? h('div', { class: 'mfoot' }, foot) : null);
+}
+function renderPredict() {
+  const el = $('#view-predict'); el.replaceChildren();
+  const cl = App.store.meta.cloud;
+  if (CFG.mode === 'cloud') el.append(h('div', { class: 'notice' }, h('b', null, 'クラウドで毎日自動収集した実データ。'), `最終更新 ${cl ? fmtDate(cl.updatedAt) + ' ' + fmtTime(cl.updatedAt) : '—'}・${Object.keys(App.store.matches).length}試合。試合中の15分ごとの更新はここでは行わず、スマホのスタンドアロン版が担当します。`));
+  if (CFG.mode === 'demo' && App.cloudMissing) el.append(h('div', { class: 'notice warn' }, h('b', null, 'クラウド収集データがまだありません。'), '最初の自動収集が終わるまでサンプルを表示しています。'));
+  if (CFG.mode === 'demo') el.append(h('div', { class: 'notice warn' }, h('b', null, 'サンプルデータで動作中。'), 'チーム名・結果はすべて架空のシミュレーションです（一部チームには「雨に強い」「ホームで強い」などの傾向を仕込んであり、要因分析タブでモデルが見つけられるか確認できます）。今日の9試合は現在時刻に合わせて進行し、更新は予定した枠（試合前・15分ごと・結果）でだけ反映されます。実データは「設定」でHighlightlyのAPIキーを入れて切り替えます。'));
+  else if (CFG.mode === 'api' && (!CFG.apiKey || !CFG.leagueId)) el.append(h('div', { class: 'notice warn' }, h('b', null, 'APIキーとリーグIDが未設定です。'), '「設定」タブで入力すると、日程の取得と過去データの収集が始まります。'));
+  const now = Date.now(), today = jstDay(now); const all = Object.values(App.store.matches).filter(m => m.ko).sort((a, b) => a.ko - b.ko);
+  const nextDay = all.find(m => jstDay(m.ko) > today)?.ko; const prevDay = [...all].reverse().find(m => jstDay(m.ko) < today && m.status === 'FT')?.ko;
+  const tabs = [['today', '今日'], ['next', '次の試合日'], ['prev', '直近の結果']];
+  el.append(h('div', { class: 'seg', role: 'group' }, tabs.map(([k, l]) => h('button', { 'aria-pressed': String(App.dayTab === k), onclick: () => { App.dayTab = k; renderPredict(); } }, l))));
+  const target = App.dayTab === 'today' ? today : App.dayTab === 'next' ? (nextDay && jstDay(nextDay)) : (prevDay && jstDay(prevDay));
+  const ms = target ? all.filter(m => jstDay(m.ko) === target) : [];
+  const liveN = ms.filter(m => m.status === 'LIVE' || m.status === 'HT').length;
+  if (target) el.append(h('div', { class: 'daylabel' }, h('span', null, `${fmtDate(Date.parse(target + 'T12:00:00+09:00'))}・${ms.length}試合${liveN ? `（${liveN}試合が進行中）` : ''}`), App.model ? h('span', null, `モデル: ${App.model.nAll}試合で学習`) : null));
+  if (!ms.length) { el.append(h('div', { class: 'empty' }, App.dayTab === 'today' ? '今日はJ1の試合がありません。空いたAPI枠は過去データの収集に使います。' : '該当する試合がありません。')); return; }
+  if (App.dayTab === 'prev' && App.model) { let hit = 0, n = 0; ms.forEach(m => { const pr = currentPrediction(m); if (pr) { n++; if (pr.pre.probs.indexOf(Math.max(...pr.pre.probs)) === cls(m.hg, m.ag)) hit++; } }); el.append(h('div', { class: 'sub' }, `この日の試合前予測: ${n}試合中${hit}試合的中（この結果は学習データにも含まれます）`)); }
+  el.append(h('div', { class: 'list' }, ms.map(matchCard)));
+}
+
+function timelineSvg(m, pre) {
+  const pts = [{ label: '試合前', probs: pre.probs }].concat((m.live || []).map(s => ({ label: s.label, probs: predictLive(pre, s).probs, score: `${s.hg}-${s.ag}` })));
+  const W = 380, H = 190, L = 34, R = 14, T = 10, B = 32; const n = pts.length; const x = i => L + (n === 1 ? 0 : i * (W - L - R) / (n - 1)); const y = p => T + (1 - p) * (H - T - B);
+  const g = sv('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', role: 'img', 'aria-label': '確率の推移' });
+  [0, .25, .5, .75, 1].forEach(p => { g.append(sv('line', { x1: L, x2: W - R, y1: y(p), y2: y(p), stroke: 'var(--line)', 'stroke-width': 1 })); g.append(sv('text', { x: L - 6, y: y(p) + 3, 'text-anchor': 'end' }, pct(p))); });
+  [['var(--home)', 0], ['var(--draw)', 1], ['var(--away)', 2]].forEach(([c, k]) => {
+    g.append(sv('polyline', { points: pts.map((p, i) => `${x(i)},${y(p.probs[k])}`).join(' '), fill: 'none', stroke: c, 'stroke-width': 2.2, 'stroke-linejoin': 'round' }));
+    pts.forEach((p, i) => g.append(sv('circle', { cx: x(i), cy: y(p.probs[k]), r: i === n - 1 ? 4 : 2.5, fill: c })));
+  });
+  pts.forEach((p, i) => { g.append(sv('text', { x: x(i), y: H - 18, 'text-anchor': 'middle' }, p.label)); if (p.score) g.append(sv('text', { x: x(i), y: H - 5, 'text-anchor': 'middle' }, p.score)); });
+  return g;
+}
+function openDetail(id) { App.openId = id; renderSheet(); }
+function closeDetail() { App.openId = null; renderSheet(); }
+function renderSheet() {
+  const root = $('#sheetRoot'); root.replaceChildren(); const m = App.store.matches[App.openId]; if (!m) return;
+  const pr = currentPrediction(m); const live = pr?.live;
+  const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${m.homeName} 対 ${m.awayName} の詳細` });
+  sheet.append(h('div', { class: 'sheet-top' }, h('div', null, h('div', { class: 'sub' }, `${m.round || ''}・${fmtDate(m.ko)} ${fmtTime(m.ko)}`), h('h2', null, m.homeName, ' ', h('span', { class: 'num', style: 'white-space:nowrap' }, m.hg != null && m.status !== 'NS' ? `${m.hg} - ${m.ag}` : 'vs'), ' ', m.awayName), h('div', { class: 'sub' }, statusLabel(m))), h('button', { class: 'x', 'aria-label': '閉じる', onclick: closeDetail }, '×')));
+  if (!pr) { sheet.append(h('div', { class: 'empty' }, '学習データが不足しているため、まだ予測できません。')); }
+  else {
+    const P = pr.now;
+    sheet.append(h('div', { class: 'panel' },
+      h('h3', null, live && m.status !== 'FT' ? `現在の予測（${m.live?.at(-1)?.label || ''}時点）` : m.status === 'FT' ? (pr.pre.frozen ? 'キックオフ時に固定した予測' : '試合前の予測（記録なし・現モデルで再計算）') : '試合結果の予測'),
+      h('div', { class: 'big3' }, [['h', 'ホーム勝利'], ['d', '引き分け'], ['a', 'アウェイ勝利']].map(([c, l], i) => h('div', { class: c }, h('div', { class: 'k' }, l), h('div', { class: 'v' }, pct((m.status === 'FT' ? pr.pre : P).probs[i], 1))))),
+      h('div', { class: 'sub' }, `期待得点 ${pr.pre.lam[0].toFixed(2)} – ${pr.pre.lam[1].toFixed(2)}（ポアソン得点モデル）`),
+      h('h3', null, m.status === 'FT' ? '試合前のスコア予測' : 'スコア予測（上位6）'),
+      h('div', { class: 'scores' }, (m.status === 'FT' ? pr.pre.top : P.top).map(s => h('div', null, h('div', { class: 's' }, `${s.h}-${s.a}`), h('div', { class: 'p' }, pct(s.p, 1))))),
+      m.hlPre || m.hlLive ? h('div', { class: 'sub' }, `参考: Highlightly自身の予測 ${m.hlLive ? '（ライブ）' : '（試合前）'} H ${pct((m.hlLive || m.hlPre)[0])} / D ${pct((m.hlLive || m.hlPre)[1])} / A ${pct((m.hlLive || m.hlPre)[2])}`) : null));
+    if (m.live?.length || live) sheet.append(h('div', { class: 'panel' }, h('h3', null, '更新ごとの確率推移'), h('div', { class: 'legend' }, h('span', null, h('i', { style: 'background:var(--home)' }), 'ホーム勝利'), h('span', null, h('i', { style: 'background:var(--draw)' }), '引き分け'), h('span', null, h('i', { style: 'background:var(--away)' }), 'アウェイ勝利')), timelineSvg(m, pr.pre),
+      h('div', { class: 'sub' }, 'ライブ補正: 現スコア + 残り時間の得点期待値（退場者・枠内シュートの偏りを反映）。序盤ほど試合前モデルの比重が大きい。')));
+    // 要因
+    const fz = pr.pre.frozen; if (!fz && !pr.pre.s) { sheet.append(h('div', { class: 'empty' }, '要因の内訳はありません。')); }
+    const cs = (fz ? fz.contrib.slice() : pr.pre.s ? contributions(pr.pre) : []).sort((a, b) => Math.abs(b.dH - b.dA) + Math.abs(b.dD) - Math.abs(a.dH - a.dA) - Math.abs(a.dD));
+    const maxD = Math.max(0.02, ...cs.map(c => Math.abs(c.dH - c.dA)));
+    const facPanel = h('div', { class: 'panel' }, h('h3', null, 'この試合の予測に効いている要素'),
+      fz ? h('div', { class: 'sub' }, `キックオフ ${Math.max(0, Math.round((fz.ko - fz.at) / MIN))} 分前に固定した予測の内訳（スタメン${fz.hasLineup ? 'あり' : 'なし'}・天候${fz.hasWeather ? 'あり' : 'なし'}・${fz.nTrain}試合で学習したモデル）。`) : null,
+      h('div', { class: 'sub' }, 'バーは「その要素が無かった場合」と比べた (ホーム勝率 − アウェイ勝率) の変化。右がホーム寄り、左がアウェイ寄り。右端の数字はホーム勝率の増減。内訳の「共通」はJ1全体の重みによる分、「チーム」はこの2チーム固有のずれによる分。'));
+    const grid = h('div', { class: 'fac' });
+    const shown = App.showAllFac ? cs : cs.slice(0, 8);
+    shown.forEach(c => {
+      const raw = c.raw; const v = c.dH - c.dA; const w = Math.abs(v) / maxD * 50;
+      const valTxt = c.valTxt ?? (c.key === 'home' ? '' : c.hasVal && raw != null && isFinite(raw) ? c.fmt(raw) : 'データなし');
+      const split = c.tm ? `共通 ${sgn(c.sh.dH * 100, 1)} / チーム ${sgn(c.tm.dH * 100, 1)}` : '';
+      grid.append(h('div', { class: 'nm' }, c.name, h('small', null, [valTxt, split].filter(Boolean).join('・'))),
+        h('div', { class: 'div', title: `引き分け ${sgn(c.dD * 100, 1)}pt` }, h('i', { style: `background:${v >= 0 ? 'var(--home)' : 'var(--away)'};${v >= 0 ? 'left:50%' : 'right:50%'};width:${w}%` })),
+        h('div', { class: 'dv', style: `color:${c.dH >= 0 ? 'var(--home)' : 'var(--away)'}` }, sgn(c.dH * 100, 1)));
+    });
+    facPanel.append(grid);
+    facPanel.append(h('button', { class: 'linkbtn', onclick: () => { App.showAllFac = !App.showAllFac; renderSheet(); } }, App.showAllFac ? '上位8件だけ表示' : `全${cs.length}要素を表示`));
+    sheet.append(facPanel);
+  }
+  // 試合情報
+  const plan = App.store.meta.plan?.slots?.[m.id];
+  const info = h('div', { class: 'panel' }, h('h3', null, '試合情報'), h('dl', { class: 'kv' },
+    h('dt', null, '会場'), h('dd', null, m.venue || '—'), h('dt', null, '主審'), h('dd', null, m.referee || '—'),
+    h('dt', null, '天候'), h('dd', null, m.weather ? `${m.weather.status || '—'}${m.weather.temp != null ? '・' + m.weather.temp + '℃' : ''}` : '未取得'),
+    h('dt', null, 'カード'), h('dd', { class: 'num' }, m.cards ? `黄${m.cards.home.y} 赤${m.cards.home.r} / 黄${m.cards.away.y} 赤${m.cards.away.r}` : '—'),
+    h('dt', null, '枠内シュート'), h('dd', { class: 'num' }, m.stats ? `${m.stats.home.sot ?? '—'} - ${m.stats.away.sot ?? '—'}` : '—'),
+    h('dt', null, '支配率'), h('dd', { class: 'num' }, m.stats?.home?.poss != null ? `${m.stats.home.poss}% - ${m.stats.away.poss}%` : '—')));
+  if (m.lineup?.home || m.lineup?.away) info.append(h('div', { class: 'xi' }, ['home', 'away'].map(sd => h('div', null, h('b', null, `${sd === 'home' ? m.homeName : m.awayName} ${m.lineup?.[sd]?.formation || ''}`), m.lineup?.[sd] ? h('ol', null, m.lineup[sd].starters.map(p => h('li', null, p))) : h('div', { class: 'sub' }, '未発表')))));
+  if (plan) info.append(h('div', null, h('h3', null, '本日の更新スケジュール'), h('div', { class: 'mfoot' }, plan.map(s => h('span', null, h('i', { class: 'slot ' + s.state }), ' ', s.label, ' ', h('b', { class: 'num' }, fmtTime(s.at)))))));
+  sheet.append(info);
+  const bg = h('div', { class: 'sheet-bg', onclick: e => { if (e.target === bg) closeDetail(); } }, sheet);
+  root.append(bg);
+}
+
+function predLogPanel() {
+  const L = Object.entries(App.store.predLog || {}).map(([id, e]) => ({ id, e, m: App.store.matches[id] })).filter(x => x.m).sort((a, b) => b.e.ko - a.e.ko);
+  const g = L.filter(x => x.e.graded); const n = g.length;
+  const mean = (arr, k, f) => arr.length ? avg(arr.map(x => x.e.graded[k][f] === true ? 1 : x.e.graded[k][f] === false ? 0 : x.e.graded[k][f])) : NaN;
+  const gh = g.filter(x => x.e.graded.hl);
+  const fmt = (v, d = 3) => isFinite(v) ? v.toFixed(d) : '—';
+  const panel = h('div', { class: 'panel' }, h('h2', null, '予測ログの成績'),
+    h('div', { class: 'sub' }, `キックオフ前に固定して記録した予測だけで答え合わせした成績です（学習データに含まれる試合の後付け判定は除外）。記録 ${L.length} 試合・答え合わせ済み ${n} 試合。`));
+  if (!n) { panel.append(h('div', { class: 'sub' }, 'まだ答え合わせ済みの試合がありません。アプリを開いた状態でキックオフ3時間前〜キックオフを迎えた試合が記録されます。')); }
+  else {
+    panel.append(h('div', { class: 'tiles' },
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '的中率'), h('div', { class: 'v' }, pct(mean(g, 'model', 'hit'), 1)), h('div', { class: 'c' }, `勝敗比率のみ: ${pct(mean(g, 'base', 'hit'), 1)}`)),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, 'RPS（小さいほど良い）'), h('div', { class: 'v' }, fmt(mean(g, 'model', 'rps'))), h('div', { class: 'c' }, `勝敗比率のみ: ${fmt(mean(g, 'base', 'rps'))}`)),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '対数損失'), h('div', { class: 'v' }, fmt(mean(g, 'model', 'll'))), h('div', { class: 'c' }, `勝敗比率のみ: ${fmt(mean(g, 'base', 'll'))}`)),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, 'スコア的中（最有力 / 上位3）'), h('div', { class: 'v' }, pct(avg(g.map(x => x.e.graded.exact ? 1 : 0)), 0)), h('div', { class: 'c' }, `上位3に含む: ${pct(avg(g.map(x => x.e.graded.top3 ? 1 : 0)), 0)}`))));
+    if (gh.length) panel.append(h('div', { class: 'sub' }, `Highlightly自身の試合前予測との比較（両方ある ${gh.length} 試合）: RPS このモデル ${fmt(mean(gh, 'model', 'rps'))} / Highlightly ${fmt(mean(gh, 'hl', 'rps'))}、的中率 ${pct(mean(gh, 'model', 'hit'), 1)} / ${pct(mean(gh, 'hl', 'hit'), 1)}`));
+  }
+  if (L.length) {
+    const lab = ['H', 'D', 'A'];
+    panel.append(h('div', { class: 'tscroll' }, h('table', null,
+      h('thead', null, h('tr', null, h('th', null, '日付'), h('th', null, '対戦'), h('th', { class: 'num' }, 'H / D / A'), h('th', null, '最有力'), h('th', null, '結果'), h('th', { class: 'num' }, 'RPS'))),
+      h('tbody', null, L.slice(0, 30).map(({ e, m }) => { const gr = e.graded; return h('tr', null, h('td', { class: 'num' }, `${fmtDate(e.ko)} ${fmtTime(e.ko)}`), h('td', null, `${m.homeName} – ${m.awayName}`), h('td', { class: 'num' }, e.probs.map(p => pct(p)).join(' / ')), h('td', { class: 'num' }, e.top[0] ? `${e.top[0].h}-${e.top[0].a}` : '—'), h('td', { class: gr ? (gr.model.hit ? 'hit' : 'miss') : '' }, gr ? `${gr.hg}-${gr.ag}（${lab[gr.y]}）` : '未'), h('td', { class: 'num' }, gr ? gr.model.rps.toFixed(3) : '—')); })))));
+    const msg = h('div', { class: 'msg' });
+    panel.append(h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => saveFile(`j1-predictions-${jstDay(Date.now())}.csv`, predLogCsv(), msg) }, '予測ログをCSVで書き出す')), msg);
+  }
+  return panel;
+}
+function predLogCsv() {
+  const q = v => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const head = ['match_id', 'kickoff_jst', 'season', 'round', 'home', 'away', 'logged_min_before_ko', 'p_home', 'p_draw', 'p_away', 'xg_home', 'xg_away', 'top_score', 'top_score_p', 'base_home', 'base_draw', 'base_away', 'hl_home', 'hl_draw', 'hl_away', 'has_lineup', 'has_weather', 'referee', 'model_n_train', 'result', 'home_goals', 'away_goals', 'hit', 'log_loss', 'rps', 'brier', 'exact_score', 'in_top3'];
+  const rows = Object.entries(App.store.predLog || {}).map(([id, e]) => { const m = App.store.matches[id] || {}; const g = e.graded; return [id, `${jstDay(e.ko)} ${fmtTime(e.ko)}`, m.season, m.round, m.homeName, m.awayName, Math.round((e.ko - e.at) / MIN), ...e.probs.map(p => p.toFixed(4)), e.lam[0].toFixed(3), e.lam[1].toFixed(3), e.top[0] ? `${e.top[0].h}-${e.top[0].a}` : '', e.top[0] ? e.top[0].p.toFixed(4) : '', ...e.base.map(p => p.toFixed(4)), ...(e.hl ? e.hl.map(p => p.toFixed(4)) : ['', '', '']), e.hasLineup ? 1 : 0, e.hasWeather ? 1 : 0, e.referee, e.nTrain, g ? 'HDA'[g.y] : '', g?.hg, g?.ag, g ? (g.model.hit ? 1 : 0) : '', g ? g.model.ll.toFixed(4) : '', g ? g.model.rps.toFixed(4) : '', g ? g.model.brier.toFixed(4) : '', g ? (g.exact ? 1 : 0) : '', g ? (g.top3 ? 1 : 0) : '']; });
+  return [head, ...rows].map(r => r.map(q).join(',')).join('\n');
+}
+function renderFactors() {
+  const el = $('#view-factors'); el.replaceChildren(); const M = App.model;
+  el.append(predLogPanel());
+  if (!M) { el.append(h('div', { class: 'empty' }, '学習に使える試合が60試合未満です。データ収集が進むと、ここに要因の影響度が表示されます。')); return; }
+  el.append(h('div', { class: 'panel' }, h('h2', null, '検証成績'), h('div', { class: 'sub' }, `時系列で古い${M.nTrain}試合で学習し、新しい${M.nVal}試合で検証（未来の情報は使わない）。予測は全${M.nAll}試合で学習し直した階層モデル。`),
+    h('div', { class: 'tiles' },
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '的中率'), h('div', { class: 'v' }, pct(M.met.acc, 1)), h('div', { class: 'c' }, `常にホーム勝利と予想: ${pct(M.base.acc, 1)}`)),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '対数損失（小さいほど良い）'), h('div', { class: 'v' }, M.met.ll.toFixed(3)), h('div', { class: 'c' }, `過去の勝敗比率のみ: ${M.base.ll.toFixed(3)}`)),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, 'ブライアスコア'), h('div', { class: 'v' }, M.met.brier.toFixed(3)), h('div', { class: 'c' }, `基準: ${M.base.brier.toFixed(3)}`)),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '階層化の効果（対数損失）'), h('div', { class: 'v' }, sgn(M.met.ll - M.metShared.ll, 3)), h('div', { class: 'c' }, `リーグ共通のみ: ${M.metShared.ll.toFixed(3)}（負なら階層が良い）`)))));
+  // importance
+  const order = FEATS.map((f, j) => ({ f, j, v: M.imp[j], dir: M.W[0][j] - M.W[2][j], dd: M.W[1][j] - (M.W[0][j] + M.W[2][j]) / 2 })).sort((a, b) => b.v - a.v);
+  const mx = Math.max(1e-4, ...order.map(o => o.v));
+  const grid = h('div', { class: 'imp' });
+  order.forEach(o => {
+    grid.append(h('div', null, o.f.name), h('div', { class: 'bar' }, h('i', { style: `width:${Math.max(0, o.v) / mx * 100}%` })), h('div', { class: 'val' }, (o.v * 1000).toFixed(1)));
+    const dirTxt = Math.abs(o.dir) < 0.02 && Math.abs(o.dd) < 0.02 ? '影響ほぼなし' : Math.abs(o.dd) > Math.abs(o.dir) ? (o.dd > 0 ? '大きいほど引き分けが増える' : '大きいほど決着がつきやすい') : (o.dir > 0 ? '大きいほどホーム有利' : '大きいほどアウェイ有利');
+    grid.append(h('div', { class: 'dir' }, `${dirTxt}・データ有り ${pct(M.cover[o.j])}`));
+  });
+  el.append(h('div', { class: 'panel' }, h('h2', null, '要素ごとの影響度'), h('div', { class: 'sub' }, 'リーグ共通の重みについてのPermutation importance: 検証データでその要素だけをシャッフルしたとき、対数損失がどれだけ悪化するか（×1000）。大きいほど予測に効いている。'), grid));
+  el.append(teamPanel(M));
+  // calibration
+  if (M.calib.length >= 2) {
+    const W = 320, H = 220, L = 36, B = 30, T = 10, R = 10; const x = p => L + p * (W - L - R), y = p => T + (1 - p) * (H - T - B);
+    const g = sv('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', style: 'max-width:420px', role: 'img', 'aria-label': 'キャリブレーション' });
+    [0, .25, .5, .75, 1].forEach(p => { g.append(sv('line', { x1: L, x2: W - R, y1: y(p), y2: y(p), stroke: 'var(--line)' })); g.append(sv('text', { x: L - 5, y: y(p) + 3, 'text-anchor': 'end' }, pct(p))); g.append(sv('text', { x: x(p), y: H - 12, 'text-anchor': 'middle' }, pct(p))); });
+    g.append(sv('line', { x1: x(0), y1: y(0), x2: x(1), y2: y(1), stroke: 'var(--muted)', 'stroke-dasharray': '4 4' }));
+    g.append(sv('polyline', { points: M.calib.map(c => `${x(c.p)},${y(c.o)}`).join(' '), fill: 'none', stroke: 'var(--home)', 'stroke-width': 2 }));
+    M.calib.forEach(c => g.append(sv('circle', { cx: x(c.p), cy: y(c.o), r: 2 + Math.sqrt(c.n) / 2, fill: 'var(--home)', 'fill-opacity': .7 })));
+    el.append(h('div', { class: 'panel' }, h('h2', null, 'ホーム勝率のキャリブレーション'), h('div', { class: 'sub' }, '横軸: 予測したホーム勝率 / 縦軸: 実際のホーム勝率（検証データ）。点線に近いほど確率が信頼できる。円の大きさは試合数。'), g));
+  }
+  el.append(h('div', { class: 'panel' }, h('h2', null, '使用している要素'), h('dl', { class: 'kv' }, FEATS.flatMap(f => [h('dt', null, f.name), h('dd', null, f.desc)]))));
+}
+
+function teamPanel(M) {
+  const names = {}; Object.values(App.store.matches).forEach(m => { names[m.homeId] = m.homeName; names[m.awayId] = m.awayName; });
+  const ids = Object.keys(M.U).filter(id => names[id]).sort((a, b) => names[a].localeCompare(names[b], 'ja'));
+  const tauRows = TGROUPS.map((g, gi) => h('tr', null, h('td', null, g.name), h('td', { class: 'num' }, M.taus[gi].toFixed(3)), h('td', { class: 'num' }, '±' + Math.abs(teamEffectPt(M, M.taus[gi])).toFixed(1) + ' pt'), h('td', { class: 'num' }, (M.gimp[gi] * 1000).toFixed(1))));
+  const head = h('tr', null, h('th', null, 'チーム'), h('th', { class: 'num' }, '試合'), TGROUPS.map(g => h('th', { title: g.unit }, g.name)));
+  const body = ids.map(id => h('tr', null, h('td', null, names[id]), h('td', { class: 'num' }, M.games[id] || 0), TGROUPS.map((g, gi) => {
+    const pt = teamEffectPt(M, M.U[id][gi]); const a = Math.min(70, Math.abs(pt) * 9);
+    return h('td', { class: 'num hm', style: `background:color-mix(in srgb, ${pt >= 0 ? 'var(--home)' : 'var(--away)'} ${a}%, transparent)`, title: `${names[id]}・${g.name}: ${g.unit} 勝率−敗率 ${sgn(pt, 1)}pt` }, Math.abs(pt) < 0.05 ? '·' : sgn(pt, 1));
+  })));
+  return h('div', { class: 'panel' }, h('h2', null, 'チーム固有のずれ（階層モデル）'),
+    h('div', { class: 'sub' }, `各チームの重み = J1共通の重み + チームのずれ u。u は平均0・幅 τ の正規分布を事前分布として0に向けて縮めて推定するため、試合数が少ないチームや差の小さい要素はリーグ共通値に近づきます。τ は検証データで ${M.tau0} を選びました${M.taus.every(t => t === M.tau0) ? '（要素ごとの経験ベイズ調整は検証成績が改善しなかったため不採用、全要素で同じ τ）' : '。要素ごとに経験ベイズで調整済み'}。リーグ共通部分の正則化の強さ（${M.lam}）も検証データで選択。`),
+    h('div', { class: 'tscroll' }, h('table', null, h('thead', null, h('tr', null, h('th', null, '要素'), h('th', { class: 'num' }, 'τ'), h('th', { class: 'num' }, 'チーム差の目安'), h('th', { class: 'num' }, '外すと悪化(×1000)'))), h('tbody', null, tauRows))),
+    h('h3', null, 'チーム × 要素'),
+    h('div', { class: 'sub' }, 'セルの値: 平均的な試合で、その条件のときに (勝率 − 敗率) がリーグ共通の効果からさらに何pt動くか。緑はその条件で強くなる、赤は弱くなるチーム。'),
+    h('div', { class: 'tscroll' }, h('table', { class: 'heat' }, h('thead', null, head), h('tbody', null, body))));
+}
+function cloudPanel() {
+  const cl = App.store.meta.cloud || {};
+  return h('div', { class: 'panel' }, h('h2', null, 'クラウド自動収集'),
+    h('div', { class: 'sub' }, '毎日1回、クラウドの定期実行タスクが Highlightly から取得し、このページのデータを更新します。試合がある日は、スマホでのライブ更新用に「残り試合数×9+2」回を残して止まります。'),
+    h('div', { class: 'tiles' },
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '最終更新'), h('div', { class: 'v', style: 'font-size:16px' }, cl.updatedAt ? `${fmtDate(cl.updatedAt)} ${fmtTime(cl.updatedAt)}` : '—')),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '前回の使用回数'), h('div', { class: 'v' }, String(cl.calls ?? '—'))),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '前回終了時のAPI残り'), h('div', { class: 'v' }, String(cl.remaining ?? '—')))),
+    cl.stop ? h('div', { class: 'sub' }, '前回の停止理由: ' + cl.stop) : null);
+}
+function renderData() {
+  const el = $('#view-data'); el.replaceChildren(); const q = App.quota; q.roll();
+  if (CFG.mode === 'cloud') { el.append(cloudPanel()); renderBackfill(el); return; }
+  const plan = App.store.meta.plan; const left = q.left(); const planned = remainingPlanned();
+  el.append(h('div', { class: 'panel' }, h('h2', null, `本日のAPI使用量${CFG.mode === 'demo' ? '（サンプルでは仮想カウント）' : ''}`),
+    h('div', { class: 'tiles' },
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, `使用済み（${resetLabel()}リセット）`), h('div', { class: 'v' }, `${q.used} / ${CFG.daily}`), h('div', { class: 'c' }, q.blocked() ? `休止中: ${fmtTime(q.blockedUntil)} に再開` : 'この端末で数えた回数。同じキーを他で使うとずれます')),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '試合更新用に予約'), h('div', { class: 'v' }, String(planned))),
+      h('div', { class: 'tile' }, h('div', { class: 'k' }, '過去データ収集に使える残り'), h('div', { class: 'v' }, String(Math.max(0, left - planned - CFG.reserve))))),
+    h('div', { class: 'mfoot' }, Object.entries(q.byKind).map(([k, v]) => h('span', null, `${KIND_LABEL[k] || k} `, h('b', { class: 'num' }, v))))));
+  // plan
+  const pp = h('div', { class: 'panel' }, h('h2', null, '本日のリアルタイム更新計画'));
+  if (!plan || !plan.n) pp.append(h('div', { class: 'sub' }, '今日はJ1の試合がありません。上限まで過去データの収集に充てます。'));
+  else {
+    pp.append(h('div', { class: 'sub' }, `${plan.n}試合 × ${plan.perMatch}回 = ${plan.n * plan.perMatch}回を確保（上限${CFG.daily} − 予備${CFG.reserve}を試合数で均等割り、1試合最大${CFG.perMatchCap}回）。ハーフタイム15分を考慮した実時刻で実行します。確保は回数がリセットされる ${resetLabel()} 以降の分で、それより前は前日分の残りを過去データの収集に使います。`));
+    const labels = SLOT_DEFS.map(d => d.label).filter(l => Object.values(plan.slots).some(ss => ss.some(s => s.label === l)));
+    const tb = h('table', null, h('thead', null, h('tr', null, h('th', null, '試合'), h('th', null, '開始'), labels.map(l => h('th', null, l)))),
+      h('tbody', null, Object.entries(plan.slots).map(([id, ss]) => { const m = App.store.matches[id]; const nx = ss.find(s => s.state === 'pending'); return h('tr', null, h('td', null, `${m.homeName} – ${m.awayName}`), h('td', { class: 'num' }, fmtTime(m.ko)), labels.map(l => { const s = ss.find(x => x.label === l); return h('td', { title: s ? `${fmtTime(s.at)} ${s.state}` : '' }, s ? h('i', { class: 'slot ' + s.state + (s === nx ? ' next' : '') }) : '—'); })); })));
+    pp.append(h('div', { class: 'tscroll' }, tb), h('div', { class: 'legend' }, h('span', null, h('i', { class: 'slot done' }), ' 取得済み'), h('span', null, h('i', { class: 'slot' }), ' 予定'), h('span', null, h('i', { class: 'slot next' }), ' 次回'), h('span', null, h('i', { class: 'slot skipped' }), ' 省略（アプリ停止中の枠）'), h('span', null, h('i', { class: 'slot failed' }), ' 失敗')));
+  }
+  el.append(pp);
+  renderBackfill(el);
+}
+function renderBackfill(el) {
+  const b = backfillStats(); const needCalls = (b.fin - b.detail) + (b.fin - b.lineup) + b.seasons.filter(s => !s.done).length * 4;
+  const perDay = Math.max(10, CFG.daily - CFG.reserve - 40);
+  el.append(h('div', { class: 'panel' }, h('h2', null, '過去データの収集状況'),
+    CFG.mode === 'demo' ? h('div', { class: 'sub' }, 'サンプルでは過去2シーズン分が収集済みの状態から始まります。実データでは1試合あたり「詳細」と「スタメン」の2回を使い、2025年・2026年前半の特別大会・2026-27の3シーズン分（約960試合）で約20日かかります。') : null,
+    ...[['試合詳細（スタッツ・カード・天候・主審）', b.detail, b.fin], ['スタメン・フォーメーション', b.lineup, b.fin]].map(([l, a, t]) => h('div', null, h('div', { class: 'daylabel' }, h('span', null, l), h('span', { class: 'num' }, `${a} / ${t}`)), h('div', { class: 'progress' }, h('i', { style: `width:${t ? a / t * 100 : 0}%` })))),
+    h('div', { class: 'mfoot' }, b.seasons.map(s => h('span', null, `${s.s}シーズン日程 `, h('b', null, s.done ? '取得済み' : s.total ? `${Math.min(s.offset, s.total)}/${s.total}` : (CFG.mode === 'demo' ? '取得済み' : '未取得'))))),
+    CFG.mode !== 'demo' ? h('div', { class: 'sub' }, `残り約${needCalls}回 ≒ ${Math.ceil(needCalls / perDay)}日（試合のない日は1日約${CFG.daily - CFG.reserve}回を使用）`) : null));
+  const lg = App.store.meta.log || [];
+  el.append(h('div', { class: 'panel' }, h('h2', null, '取得ログ'), h('div', { class: 'log' }, lg.length ? lg.slice().reverse().slice(0, 60).map(l => h('div', { class: l.cls || '' }, `${fmtDate(l.t)} ${fmtTime(l.t)}  ${l.msg}`)) : h('div', null, 'まだ記録はありません'))));
+}
+
+function renderConfig() {
+  const el = $('#view-config'); el.replaceChildren();
+  const f = (id, label, input) => h('div', { class: 'field' }, h('label', { for: id }, label), input);
+  const inp = (id, key, type = 'text', extra = {}) => h('input', { id, type, value: CFG[key], autocomplete: 'off', ...extra, onchange: e => { CFG[key] = type === 'number' ? +e.target.value : e.target.value.trim(); saveCfg(); } });
+  const msg = h('div', { class: 'msg', id: 'cfgMsg' });
+  const modeSel = h('select', { id: 'cfgMode', onchange: e => { CFG.mode = e.target.value; saveCfg(); boot(); } }, h('option', { value: 'cloud', selected: CFG.mode === 'cloud' }, 'クラウド自動収集データ（毎日更新）'), h('option', { value: 'demo', selected: CFG.mode === 'demo' }, 'サンプルデータ（架空リーグ）'), h('option', { value: 'api', selected: CFG.mode === 'api' }, 'Highlightly API（実データ）'));
+  const epSel = h('select', { id: 'cfgEp', onchange: e => { CFG.endpoint = e.target.value; saveCfg(); } }, h('option', { value: 'direct', selected: CFG.endpoint === 'direct' }, 'Highlightly 直接 (soccer.highlightly.net)'), h('option', { value: 'rapidapi', selected: CFG.endpoint === 'rapidapi' }, 'RapidAPI 経由'));
+  const leagueOut = h('div', { class: 'btns' });
+  el.append(h('div', { class: 'panel' }, h('h2', null, 'データソース'), h('div', { class: 'form' },
+    f('cfgMode', 'モード', modeSel),
+    f('cfgKey', 'APIキー（この端末のブラウザ内にだけ保存）', inp('cfgKey', 'apiKey', 'password')),
+    f('cfgEp', '接続先', epSel),
+    h('div', { class: 'row2' }, f('cfgLeague', 'J1リーグのleagueId', inp('cfgLeague', 'leagueId')), f('cfgCur', '現在のシーズン', inp('cfgCur', 'currentSeason')), f('cfgSeasons', '収集するシーズン（カンマ区切り）', inp('cfgSeasons', 'seasons'))),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: async () => { msg.textContent = '検索中…（1回消費）'; try { const prov = new HighlightlyProvider(App.quota.key ? App.quota : new Quota('j1lab.quota')); const ls = await prov.leagues(); leagueOut.replaceChildren(...ls.map(l => h('button', { class: 'btn', onclick: () => { CFG.leagueId = String(l.id); saveCfg(); renderConfig(); } }, `${l.name} (${l.id})`))); msg.textContent = `${ls.length}件。J1 League を選んでください`; } catch (e) { msg.textContent = e.message; } } }, '日本のリーグを検索してIDを入れる'),
+      h('button', { class: 'btn primary', onclick: () => { CFG.mode = 'api'; saveCfg(); boot(); msg.textContent = '実データモードで開始しました'; } }, 'この設定で収集を開始')),
+    leagueOut, msg)));
+  el.append(h('div', { class: 'panel' }, h('h2', null, 'API呼び出しの配分'), h('div', { class: 'form' },
+    h('div', { class: 'row2' }, f('cfgDaily', '1日の上限', inp('cfgDaily', 'daily', 'number', { min: 10 })), f('cfgReserve', '予備（日程取得・再試行）', inp('cfgReserve', 'reserve', 'number', { min: 0 })), f('cfgCap', '1試合あたりの最大更新回数', inp('cfgCap', 'perMatchCap', 'number', { min: 1, max: 9 })), f('cfgReset', 'APIの回数リセット時刻（日本時間・時）', inp('cfgReset', 'resetHour', 'number', { min: 0, max: 23 }))),
+    h('div', { class: 'sub' }, '1試合9回の内訳: スタメン(−40分)・試合前の天候/主審(−38分)・15分・30分・HT・60分・75分・90分・試合結果。予算が足りない日は 15分 → 90分 → 30分 → 60分 → 75分 → HT の順に削ります。変更は翌日の計画から反映されます。'))));
+  const fileIn = h('input', { type: 'file', id: 'cfgImport', accept: '.json,application/json', hidden: true, onchange: async e => { const file = e.target.files[0]; if (!file) return; try { const j = JSON.parse(await file.text()); if (!j.matches) throw new Error('形式が違います'); App.store = j; await IDB.set('store', j); recompute(true); render(); dmsg.textContent = `${Object.keys(j.matches).length}試合を読み込みました`; } catch (er) { dmsg.textContent = '読み込めません: ' + er.message; } } });
+  const dmsg = h('div', { class: 'msg' });
+  el.append(h('div', { class: 'panel' }, h('h2', null, 'スマホで実データを動かす'),
+    h('div', { class: 'sub' }, 'claude.ai のアーティファクト内からは外部APIに通信できない仕組みです。下のボタンで同じアプリを1つのHTMLファイルとして保存し、スマホのブラウザ（またはホーム画面に追加）で開くと、Highlightlyから直接取得して動きます。データは端末内（IndexedDB）に蓄積されます。画面を開いている間だけ更新が走る点に注意してください。'),
+    h('div', { class: 'btns' }, h('button', { class: 'btn primary', onclick: () => saveFile('j1-predictor.html', SRC_HTML || '', dmsg) }, 'スタンドアロン版を保存'),
+      h('button', { class: 'btn', onclick: () => saveFile(`j1-data-${jstDay(Date.now())}.json`, JSON.stringify(App.store), dmsg) }, '収集データを書き出す'),
+      h('button', { class: 'btn', onclick: () => fileIn.click() }, '収集データを読み込む'), fileIn), dmsg));
+}
+async function saveFile(name, data, msgEl) {
+  try {
+    const dl = window.claude?.use ? await window.claude.use('downloads') : null;
+    if (dl) { await dl.save({ filename: name, data }); msgEl.textContent = '保存しました'; return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: name.endsWith('.json') ? 'application/json' : 'text/html' })); a.download = name; document.body.append(a); a.click(); a.remove(); msgEl.textContent = '保存しました';
+  } catch (e) { msgEl.textContent = e?.code === 'declined' ? '保存をキャンセルしました' : '保存できませんでした: ' + (e?.message || e); }
+}
+function renderHeader() {
+  const c = $('#hdrChips'); c.replaceChildren(); const q = App.quota; if (!q) return; q.roll();
+  const liveN = Object.values(App.store.matches).filter(m => m.status === 'LIVE' || m.status === 'HT').length;
+  c.append(h('span', { class: 'chip ' + (CFG.mode === 'demo' ? 'demo' : 'api') }, h('i', { class: 'dot' }), CFG.mode === 'demo' ? 'サンプル' : CFG.mode === 'cloud' ? 'クラウド収集' : '実データ'));
+  if (CFG.mode === 'cloud') { const cl = App.store.meta.cloud; if (cl?.updatedAt) c.append(h('span', { class: 'quota' }, `更新 ${fmtDate(cl.updatedAt)} ${fmtTime(cl.updatedAt)}`)); return; }
+  if (liveN) c.append(h('span', { class: 'chip live' }, h('i', { class: 'dot' }), `${liveN}試合 LIVE`));
+  if (App.retrainDeferred) c.append(h('span', { class: 'chip', title: '試合中はモデルの重みを固定し、試合終了後にまとめて再学習します' }, '再学習は試合後'));
+  const used = q.used / CFG.daily, res = remainingPlanned() / CFG.daily;
+  if (q.blocked && q.blocked()) c.append(h('span', { class: 'chip' }, `休止中・${fmtTime(q.blockedUntil)} 再開`));
+  c.append(h('span', { class: 'quota', title: `APIの使用量（日本時間 ${resetLabel()} にリセット）` }, h('span', { class: 'qbar' }, h('i', { style: `width:${used * 100}%;background:var(--accent)` }), h('i', { style: `width:${res * 100}%;background:var(--draw);opacity:.5` })), h('span', { class: 'num' }, `${q.used}/${CFG.daily}`)));
+}
+function render() {
+  if (!App.store) return;
+  renderHeader();
+  document.querySelectorAll('#tabs a').forEach(a => a.toggleAttribute('aria-current', false) || (a.dataset.v === App.view && a.setAttribute('aria-current', 'page')));
+  VIEWS.forEach(v => { $('#view-' + v).hidden = v !== App.view; });
+  const ae = document.activeElement; const inConfig = ae && ae.closest && ae.closest('#view-config') && ae.tagName !== 'BUTTON';
+  if (App.view === 'predict') renderPredict(); else if (App.view === 'factors') renderFactors(); else if (App.view === 'data') renderData(); else if (App.view === 'config' && !inConfig) renderConfig();
+  if (App.openId) renderSheet();
+}
+let timer = null;
+async function boot() {
+  clearInterval(timer); App.model = null; App.feat = null; App.store = null;
+  if (CFG.mode === 'cloud') {
+    let data = null;
+    try { const r = await fetch('data.json', { cache: 'no-store' }); if (r.ok) data = await r.json(); } catch (e) { }
+    if (!data?.matches || !Object.keys(data.matches).length) { App.cloudMissing = true; CFG.mode = 'demo'; return boot(); }
+    App.quota = new Quota(null); App.provider = null; App.store = data; data.meta = data.meta || {}; data.meta.listed = data.meta.listed || {}; data.meta.log = data.meta.log || []; delete data.meta.plan;
+  }
+  else if (CFG.mode === 'demo') { const demo = buildDemo(Date.now()); App.quota = new Quota(null); App.provider = new DemoProvider(demo, App.quota); App.store = demo.store; }
+  else { App.quota = new Quota('j1lab.quota'); App.provider = new HighlightlyProvider(App.quota); App.store = (await IDB.get('store')) || emptyStore();
+    if (!App.store.meta?.fixV2) { Object.values(App.store.matches || {}).forEach(m => { if (!m.detail) delete m.detailTried; if (!m.lineup?.home) delete m.lineupTried; }); App.store.meta = App.store.meta || {}; App.store.meta.fixV2 = true; } App.store.meta = App.store.meta || { listed: {}, log: [] }; App.store.meta.listed = App.store.meta.listed || {}; }
+  recompute(true); render();
+  await tick();
+  timer = setInterval(tick, 30000);
+}
+window.addEventListener('hashchange', route);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && App.openId) closeDetail(); });
+route(); boot();
+</script></body></html>
