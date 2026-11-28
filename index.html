@@ -861,8 +861,22 @@ async function execSlot(m, s) {
     s.state = 'done'; s.doneAt = Date.now(); App.dirty = true;
   } catch (e) { s.state = 'failed'; log(`${m.homeName} vs ${m.awayName}: ${s.label} 失敗 – ${e.message}`, 'err'); }
 }
+/* 残り回数が予定の枠数より少なくなったら（他の端末で同じキーを使った等）、重要度の低い枠から外して、
+   残りの回数を結果・HT・後半の枠に回す。重要度は SLOT_DEFS の prio（小さいほど重要）、取り直しは最後 */
+function trimPlan() {
+  const plan = App.store.meta.plan; if (!plan || !isApi()) return;
+  const avail = App.quota.left() - (CFG.reserve || 0), until = nextReset();
+  const pend = Object.entries(plan.slots).flatMap(([id, ss]) => ss.filter(x => x.state === 'pending' && x.at < until).map(x => ({ id, x })));
+  if (pend.length <= avail) return;
+  const pr = x => x.retried ? 10 : (SLOT_DEFS.find(d => d.label === x.label)?.prio ?? 10);
+  pend.sort((a, b) => pr(b.x) - pr(a.x) || b.x.at - a.x.at);
+  const drop = pend.slice(0, pend.length - Math.max(0, avail));
+  drop.forEach(({ x }) => { x.state = 'dropped'; });
+  log(`残り${App.quota.left()}回のため、${drop.length}枠を省略（${[...new Set(drop.map(d => d.x.label))].join('・')}）`, 'err');
+}
 async function runDueSlots(now) {
   const plan = App.store.meta.plan; if (!plan) return;
+  trimPlan();
   for (const [id, slots] of Object.entries(plan.slots)) {
     const m = App.store.matches[id]; if (!m) continue;
     const early = (CFG.slotEarlyMin || 0) * MIN;
