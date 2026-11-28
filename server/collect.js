@@ -49,7 +49,9 @@ const { App, CFG } = lib;
   // キーが変わったら（別アカウントなど）回数の記録を引き継がない。キーそのものは保存せず、判別用の短い指紋だけ残す
   const keyFp = KEY ? require('crypto').createHash('sha256').update(KEY).digest('hex').slice(0, 8) : '';
   const q = new lib.Quota(null); let sq = meta.serverQuota;
-  if (sq && keyFp && sq.keyFp !== keyFp) { lib.log('[サーバー] APIキーの変更を検知したため、使用回数の記録をリセット'); sq = null; }
+  // キーが変わっても回数の記録は引き継ぐ（Highlightly の回数はアカウント単位のため、同じアカウントでキーを作り直しても減らない）。
+  // 別アカウントのキーで回数が多い場合は、最初の呼び出しで API が返す残り回数（x-ratelimit-requests-remaining）で正しい値に直る
+  if (sq && keyFp && sq.keyFp !== keyFp) lib.log('[サーバー] APIキーの変更を検知（回数の記録は引き継ぎ、APIが返す残り回数で補正）');
   if (sq && sq.day === q.day) { q.used = sq.used || 0; q.byKind = sq.byKind || {}; }
   q.blockedUntil = sq?.blockedUntil || 0;
   let calls = 0; const take = q.take.bind(q); q.take = k => { const ok = take(k); if (ok) calls++; return ok; };

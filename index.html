@@ -760,8 +760,8 @@ function currentPrediction(m) {
 // 試合ごとの更新スロット。at は キックオフからの分（実時間）。前後半間15分のハーフタイムを考慮
 /* 試合中の枠は「試合時間の何分か」（tgt）で決める。予定時刻は、キックオフが約3分遅れる前提の見込みから始め、
    取得のたびに Highlightly が返す経過時間（state.clock）から実際のキックオフ・後半開始の時刻を逆算して、残りの枠をずらす。
-   少し遅れてもよいので、目標の1分後をねらう（目標より前に取ってしまうのを避ける） */
-const LIVE_T = { koDelay: 3, firstHalf: 47, htBreak: 15, margin: 1, finalAfter: 53 };
+   少し遅れてもよいので、目標の2分後をねらう（経過時間は切り捨て表示のため、1分後だと目標の1分前になることがある） */
+const LIVE_T = { koDelay: 3, firstHalf: 47, htBreak: 15, margin: 2, finalAfter: 53 };
 const SLOT_DEFS = [
   { kind: 'lineup', label: 'スタメン', off: -43, prio: 2 },   // 発表（約60分前）後
   { kind: 'pre', label: '試合前', off: -43, prio: 3 },        // 天候・主審・Highlightly の試合前予測
@@ -1273,7 +1273,7 @@ function renderConfig() {
     leagueOut, msg)));
   el.append(h('div', { class: 'panel' }, h('h2', null, 'API呼び出しの配分'), h('div', { class: 'form' },
     h('div', { class: 'row2' }, f('cfgDaily', '1日の上限', inp('cfgDaily', 'daily', 'number', { min: 10 })), f('cfgReserve', '予備（日程取得・再試行）', inp('cfgReserve', 'reserve', 'number', { min: 0 })), f('cfgCap', '1試合あたりの最大更新回数', inp('cfgCap', 'perMatchCap', 'number', { min: 1, max: 9 })), f('cfgReset', 'APIの回数リセット時刻（日本時間・時）', inp('cfgReset', 'resetHour', 'number', { min: 0, max: 23 }))),
-    h('div', { class: 'sub' }, '1試合9回の内訳: スタメンと試合前の天候/主審（キックオフ43分前）・前半17分・32分・HT・後半60分・75分・90分ごろ・試合結果（キックオフ122分後）。サーバーの起動（毎時2・17・32・47分）に合わせた時刻です。予算が足りない日は 15分 → 90分 → 30分 → 60分 → 75分 → HT の順に削ります。変更は翌日の計画から反映されます。'))));
+    h('div', { class: 'sub' }, '1試合9回の内訳: スタメンと試合前の天候/主審（キックオフ43分前）・15分・30分・HT・60分・75分・90分・試合結果。試合中の枠は Highlightly の経過時間に合わせて取得します（キックオフ3分遅れを見込んで始め、取得のたびに実際のキックオフ・後半開始の時刻を見積もり直し、目標の2分後をねらう）。試合日はサーバーが最後の枠まで待機して時刻ちょうどに取得します。残り回数が足りないときは 15分 → 90分 → 30分 → 60分 → 75分 → HT の順に省きます。'))));
   const fileIn = h('input', { type: 'file', id: 'cfgImport', accept: '.json,application/json', hidden: true, onchange: async e => { const file = e.target.files[0]; if (!file) return; try { const j = JSON.parse(await file.text()); if (!j.matches) throw new Error('形式が違います'); App.store = j; await IDB.set('store', j); recompute(true); render(); dmsg.textContent = `${Object.keys(j.matches).length}試合を読み込みました`; } catch (er) { dmsg.textContent = '読み込めません: ' + er.message; } } });
   const dmsg = h('div', { class: 'msg' });
   el.append(h('div', { class: 'panel' }, h('h2', null, 'スマホで実データを動かす'),
