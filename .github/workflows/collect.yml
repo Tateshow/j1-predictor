@@ -1,6 +1,6 @@
 name: J1 データ収集
 
-# 15分ごと（毎時 2・17・32・47分 = 0分・30分キックオフの2分後から15分おき）。手動実行も可
+# 15分ごと（毎時 2・17・32・47分）。試合日はどれか1回が当たれば、その実行が最後の枠まで待機して取得する。手動実行も可
 on:
   schedule:
     - cron: '2,17,32,47 * * * *'
@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: write   # 上限時間に達したとき、次の実行を自分で起動して引き継ぐため
 
 # 前の実行が終わる前に次が始まらないようにする（データの上書き競合を防ぐ）
 concurrency:
@@ -17,7 +18,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 355   # 試合日は最後の枠まで待機する（約5時間40分で次の実行へ引き継ぐ）
     steps:
       - uses: actions/checkout@v4
 
@@ -30,21 +31,16 @@ jobs:
           mkdir -p work
           if git fetch --depth=1 origin data; then git show FETCH_HEAD:data.json > work/data.json; else echo '{}' > work/data.json; fi
 
-      - name: 収集・予測
+      - name: 収集・予測（試合日はその日の最後の枠まで待機し、各枠の時刻ちょうどに取得）
         id: collect
         env:
           HIGHLIGHTLY_API_KEY: ${{ secrets.HIGHLIGHTLY_API_KEY }}
-        run: node server/collect.js work/data.json
-
-      - name: data ブランチへ保存（履歴は1件だけ残して上書き）
-        if: steps.collect.outputs.changed == 'true'
-        env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd work
-          git init -q -b data
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data.json
-          git commit -q -m "data: $(date -u +%Y-%m-%dT%H:%MZ)"
-          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+          PUSH_CMD: bash server/push.sh
+        run: node server/collect.js work/data.json --daemon
+
+      - name: 次の実行へ引き継ぐ（上限時間に達し、今日の枠が残っているとき）
+        if: steps.collect.outputs.chain == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/collect.yml/dispatches" -f ref=main

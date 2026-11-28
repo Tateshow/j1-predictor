@@ -758,18 +758,48 @@ function currentPrediction(m) {
 
 /* ---------- 5. Scheduler ---------- */
 // 試合ごとの更新スロット。at は キックオフからの分（実時間）。前後半間15分のハーフタイムを考慮
+/* 試合中の枠は「試合時間の何分か」（tgt）で決める。予定時刻は、キックオフが約3分遅れる前提の見込みから始め、
+   取得のたびに Highlightly が返す経過時間（state.clock）から実際のキックオフ・後半開始の時刻を逆算して、残りの枠をずらす。
+   少し遅れてもよいので、目標の1分後をねらう（目標より前に取ってしまうのを避ける） */
+const LIVE_T = { koDelay: 3, firstHalf: 47, htBreak: 15, margin: 1, finalAfter: 53 };
 const SLOT_DEFS = [
-  { kind: 'lineup', label: 'スタメン', off: -43, prio: 2 },   // 発表（約60分前）後の最初の起動
+  { kind: 'lineup', label: 'スタメン', off: -43, prio: 2 },   // 発表（約60分前）後
   { kind: 'pre', label: '試合前', off: -43, prio: 3 },        // 天候・主審・Highlightly の試合前予測
-  { kind: 'live', label: "15'", off: 17, prio: 9 },           // 前半17分ごろ
-  { kind: 'live', label: "30'", off: 32, prio: 7 },           // 前半32分ごろ
-  { kind: 'live', label: 'HT', off: 62, prio: 4 },            // 後半開始直前（ハーフタイムのスコア）
-  { kind: 'live', label: "60'", off: 77, prio: 6 },           // 後半60分ごろ
-  { kind: 'live', label: "75'", off: 92, prio: 5 },           // 後半75分ごろ
-  { kind: 'live', label: "90'", off: 107, prio: 8 },          // 後半90分ごろ
-  { kind: 'final', label: '結果', off: 122, prio: 1 },        // 試合終了後
+  { kind: 'live', label: "15'", tgt: 15, prio: 9 },
+  { kind: 'live', label: "30'", tgt: 30, prio: 7 },
+  { kind: 'live', label: 'HT', tgt: 'HT', prio: 4 },          // ハーフタイム中（前半のスコア）
+  { kind: 'live', label: "60'", tgt: 60, prio: 6 },
+  { kind: 'live', label: "75'", tgt: 75, prio: 5 },
+  { kind: 'live', label: "90'", tgt: 90, prio: 8 },
+  { kind: 'final', label: '結果', tgt: 'FT', prio: 1 },        // 試合終了後（未終了なら10分後に再取得）
 ];
-const PLAN_VERSION = 2;
+const PLAN_VERSION = 3;
+// これまでの取得結果から、実際のキックオフ（ko1）と後半開始（sh）の時刻を見積もる
+function liveTimeline(m) {
+  let ko1 = m.ko + LIVE_T.koDelay * MIN, sh = null, htAt = 0;
+  for (const x of m.live || []) {
+    if (!x.t) continue;
+    if (x.status === 'NS') ko1 = Math.max(ko1, x.t + MIN);
+    else if (x.status === 'HT') htAt = Math.max(htAt, x.t);
+    else if (x.status === 'LIVE' && x.minute != null) {
+      if (x.minute > 45 || (htAt && x.minute >= 45)) sh = x.t - (x.minute - 45) * MIN;
+      else if (x.minute < 45 && !htAt) ko1 = x.t - x.minute * MIN;
+    }
+  }
+  if (sh == null) sh = Math.max(ko1 + (LIVE_T.firstHalf + LIVE_T.htBreak) * MIN, htAt ? htAt + 5 * MIN : 0);
+  return { ko1, sh };
+}
+function slotTargetAt(m, tgt, tl = liveTimeline(m)) {
+  if (tgt === 'HT') return tl.ko1 + (LIVE_T.firstHalf + 5) * MIN;
+  if (tgt === 'FT') return tl.sh + LIVE_T.finalAfter * MIN;
+  return tgt <= 45 ? tl.ko1 + (tgt + LIVE_T.margin) * MIN : tl.sh + (tgt - 45 + LIVE_T.margin) * MIN;
+}
+function retimeMatch(m) {
+  const ss = App.store.meta.plan?.slots?.[m.id]; if (!ss) return; const tl = liveTimeline(m);
+  for (const x of ss) if (x.state === 'pending' && x.tgt != null && !x.retried) x.at = slotTargetAt(m, x.tgt, tl);
+}
+// 画面に出す「何分時点か」: 実際の経過時間を優先（枠の名前は予定にすぎない）
+function liveLabel(x) { return x.status === 'HT' ? 'HT' : x.status === 'FT' ? '終了' : x.status === 'LIVE' && x.minute != null ? `${x.minute}'` : x.label; }
 const isApi = () => CFG.mode === 'api';
 function log(msg, cls) { const L = App.store.meta.log = App.store.meta.log || []; L.push({ t: Date.now(), msg, cls }); if (L.length > 200) L.splice(0, L.length - 200); }
 function mergeMatch(n) {
@@ -782,15 +812,19 @@ function ensurePlan(day) {
   const meta = App.store.meta;
   if (meta.plan && meta.plan.day === day) {
     const started = Object.values(meta.plan.slots || {}).flat().some(x => x.state !== 'pending');
-    if (meta.plan.v === PLAN_VERSION || started) return;
+    if (meta.plan.v === PLAN_VERSION) return;
+    if (started) {
+      for (const [id, ss] of Object.entries(meta.plan.slots)) { for (const x of ss) { const d = SLOT_DEFS.find(d => d.label === x.label.replace('(再)', '')); if (d && d.tgt != null) x.tgt = d.tgt; } const m = App.store.matches[id]; if (m) retimeMatch(m); }
+      meta.plan.v = PLAN_VERSION; return;
+    }
   }
   const ms = todaysMatches(day); const N = ms.length;
-  const firstSlot = N ? Math.min(...ms.map(m => m.ko)) + Math.min(...SLOT_DEFS.map(d => d.off)) * MIN : Date.now();
+  const firstSlot = N ? Math.min(...ms.map(m => m.ko)) + Math.min(...SLOT_DEFS.filter(d => d.off != null).map(d => d.off)) * MIN : Date.now();
   const usedThere = quotaDay(firstSlot) === quotaDay(Date.now()) ? (App.quota.used || 0) : 0;   // リセット前に作る計画は、リセット後の100回を前提にする
   const per = N ? Math.min(CFG.perMatchCap, SLOT_DEFS.length, Math.floor((CFG.daily - CFG.reserve - usedThere) / N)) : 0;
   const keep = SLOT_DEFS.slice().sort((a, b) => a.prio - b.prio).slice(0, Math.max(0, per));
   const slots = {};
-  ms.forEach(m => { slots[m.id] = SLOT_DEFS.filter(d => keep.includes(d)).map(d => ({ kind: d.kind, label: d.label, at: m.ko + d.off * MIN, state: 'pending' })); });
+  ms.forEach(m => { slots[m.id] = SLOT_DEFS.filter(d => keep.includes(d)).map(d => ({ kind: d.kind, label: d.label, ...(d.tgt != null ? { tgt: d.tgt } : {}), at: d.tgt != null ? slotTargetAt(m, d.tgt) : m.ko + d.off * MIN, state: 'pending' })); });
   meta.plan = { day, perMatch: per, n: N, slots, createdAt: Date.now(), v: PLAN_VERSION };
   if (N) log(`本日のJ1は${N}試合。1試合あたり${per}回（${keep.map(k => k.label).join('・')}）の更新を割り当て${usedThere ? '' : `（${resetLabel()} のリセット後の回数から確保）`}`);
 }
@@ -810,11 +844,18 @@ async function execSlot(m, s) {
     } else {
       const d = await P.matchDetail(m.id, s.at, s.kind);
       mergeMatch(d);
-      if (s.kind !== 'pre') { m.live = m.live || []; m.live.push({ at: s.at, label: s.label, ...snapOf(m) }); }
-      log(`${m.homeName} vs ${m.awayName}: ${s.label} 更新 ${m.status === 'NS' ? '試合前' : (m.hg ?? '-') + '-' + (m.ag ?? '-')}`);
+      if (s.kind !== 'pre') { m.live = m.live || []; m.live.push({ at: s.at, t: Date.now(), label: s.label, ...snapOf(m) }); }
+      const snapNow = m.live?.at(-1);
+      log(`${m.homeName} vs ${m.awayName}: ${s.label} 更新 ${m.status === 'NS' ? '試合前' : `${liveLabel(snapNow || { label: s.label })} ${m.hg ?? '-'}-${m.ag ?? '-'}`}`);
+      retimeMatch(m);
+      const plan = App.store.meta.plan, canRetry = !s.retried && App.quota.left() > remainingPlanned() + 1;
       if (s.kind === 'final') {
         if (m.status === 'FT') App.retrain = true;
-        else if (!s.retried && App.quota.left() > remainingPlanned()) { const plan = App.store.meta.plan; plan.slots[m.id].push({ kind: 'final', label: '結果(再)', at: Date.now() + 20 * MIN, state: 'pending', retried: true }); }
+        else if (canRetry) plan.slots[m.id].push({ kind: 'final', label: '結果(再)', at: Date.now() + 10 * MIN, state: 'pending', retried: true });
+      } else if (s.kind === 'live' && s.tgt != null && canRetry && m.status !== 'FT') {
+        // 目標の試合時間より2分以上早く取ってしまった（キックオフが大きく遅れた等）→ 見積もり直した時刻に1回だけ取り直す
+        const early = m.status === 'NS' || (s.tgt === 'HT' ? (m.status === 'LIVE' && (m.minute ?? 0) <= 45) : (m.status === 'LIVE' && (m.minute ?? 0) < s.tgt - 1) || (m.status === 'HT' && s.tgt > 45));
+        if (early) { const at = Math.max(Date.now() + 2 * MIN, slotTargetAt(m, s.tgt)); plan.slots[m.id].push({ kind: 'live', label: s.label + '(再)', tgt: s.tgt, at, state: 'pending', retried: true }); plan.slots[m.id].sort((a, b) => a.at - b.at); log(`${m.homeName} vs ${m.awayName}: ${s.label} が早すぎたため ${fmtTime(at)} に取り直し`); }
       }
     }
     s.state = 'done'; s.doneAt = Date.now(); App.dirty = true;
@@ -949,7 +990,7 @@ function matchCard(m) {
     if (m.status === 'FT') { const pick = pr.pre.probs.indexOf(Math.max(...pr.pre.probs)); const act = cls(m.hg, m.ag); const rec = !!pr.pre.frozen; foot.push(h('span', { class: pick === act ? 'hit' : 'miss' }, (pick === act ? '的中' : '外れ') + (rec ? '（キックオフ時の記録）' : '（参考: 現モデルで後から判定）'))); }
   }
   const ns = nextSlot(m); if (ns && m.status !== 'FT') foot.push(h('span', null, '次回更新 ', h('b', { class: 'num' }, fmtTime(ns.at)), ` (${ns.label})`));
-  const lastSnap = m.live?.at(-1); if (lastSnap && live) foot.push(h('span', null, `${lastSnap.label}時点のデータ`));
+  const lastSnap = m.live?.at(-1); if (lastSnap && live) foot.push(h('span', null, `${liveLabel(lastSnap)}時点のデータ`));
   return h('button', { class: 'card' + (live ? ' is-live' : ''), onclick: () => openDetail(m.id) },
     h('div', { class: 'mhead' }, h('span', null, `${m.round || ''} ${m.venue ? '・' + m.venue : ''}`), statusLabel(m)),
     h('div', { class: 'teams' }, h('div', { class: 'tname' }, h('small', null, 'HOME'), m.homeName), scoreEl, h('div', { class: 'tname away' }, h('small', null, 'AWAY'), m.awayName)),
@@ -977,7 +1018,7 @@ function renderPredict() {
 }
 
 function timelineSvg(m, pre) {
-  const pts = [{ label: '試合前', probs: pre.probs }].concat((m.live || []).map(s => ({ label: s.label, probs: predictLive(pre, s).probs, score: `${s.hg}-${s.ag}` })));
+  const pts = [{ label: '試合前', probs: pre.probs }].concat((m.live || []).map(s => ({ label: liveLabel(s), probs: predictLive(pre, s).probs, score: `${s.hg}-${s.ag}` })));
   const W = 380, H = 190, L = 34, R = 14, T = 10, B = 32; const n = pts.length; const x = i => L + (n === 1 ? 0 : i * (W - L - R) / (n - 1)); const y = p => T + (1 - p) * (H - T - B);
   const g = sv('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', role: 'img', 'aria-label': '確率の推移' });
   [0, .25, .5, .75, 1].forEach(p => { g.append(sv('line', { x1: L, x2: W - R, y1: y(p), y2: y(p), stroke: 'var(--line)', 'stroke-width': 1 })); g.append(sv('text', { x: L - 6, y: y(p) + 3, 'text-anchor': 'end' }, pct(p))); });
@@ -1011,7 +1052,7 @@ function renderSheet() {
   else {
     const P = pr.now;
     sheet.append(h('div', { class: 'panel' },
-      h('h3', null, live && m.status !== 'FT' ? `現在の予測（${m.live?.at(-1)?.label || ''}時点）` : m.status === 'FT' ? (pr.pre.frozen ? 'キックオフ時に固定した予測' : '試合前の予測（記録なし・現モデルで再計算）') : '試合結果の予測'),
+      h('h3', null, live && m.status !== 'FT' ? `現在の予測（${m.live?.at(-1) ? liveLabel(m.live.at(-1)) : ''}時点）` : m.status === 'FT' ? (pr.pre.frozen ? 'キックオフ時に固定した予測' : '試合前の予測（記録なし・現モデルで再計算）') : '試合結果の予測'),
       h('div', { class: 'big3' }, [['h', 'ホーム勝利'], ['d', '引き分け'], ['a', 'アウェイ勝利']].map(([c, l], i) => h('div', { class: c }, h('div', { class: 'k' }, l), h('div', { class: 'v' }, pct((m.status === 'FT' ? pr.pre : P).probs[i], 1))))),
       h('div', { class: 'sub' }, `期待得点 ${pr.pre.lam[0].toFixed(2)} – ${pr.pre.lam[1].toFixed(2)}（合計は両チームの攻守から、配分は勝敗確率に合わせて調整。低得点補正 ρ = ${(pr.pre.rho ?? 0).toFixed(2)}）`),
       h('h3', null, m.status === 'FT' ? '試合前のスコア予測' : 'スコア予測（勝敗別の上位3）'),

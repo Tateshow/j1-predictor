@@ -5,13 +5,20 @@
    - 当日の日程取得 → 試合日の更新枠（スタメン・試合前・15分ごと・結果）→ 空き枠で過去データ収集
    - 最後に再学習し、キックオフ前の試合の予測を予測ログに記録（キックオフ後は固定）、終わった試合を答え合わせ
    - data.json に変化があったときだけ書き込み、GitHub Actions の出力 changed=true/false を設定する
-   --dry: APIを呼ばずに、再学習と予測ログの更新だけ行う（動作確認用） */
+   --dry: APIを呼ばずに、再学習と予測ログの更新だけ行う（動作確認用）
+   --daemon: その日の更新枠が残っている間は終わらずに待ち、各枠の時刻ちょうどに取得する（試合日用）。
+     GitHub の定期起動は数分〜数時間遅れることがあるため、試合中の取得時刻を起動に頼らない。
+     変化があるたびに PUSH_CMD を実行して data ブランチへ保存する。上限時間（約5時間40分）に達したら chain=true を出力して次の実行に引き継ぐ */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 
 const file = process.argv.find((a, i) => i >= 2 && !a.startsWith('--')) || 'data.json';
 const DRY = process.argv.includes('--dry');
+const DAEMON = process.argv.includes('--daemon') && !DRY;
+const PUSH_CMD = process.env.PUSH_CMD || '';
+const LIMIT_MS = Number(process.env.DAEMON_LIMIT_MIN || 340) * 60e3;
+const T0 = Date.now();
 const KEY = process.env.HIGHLIGHTLY_API_KEY || '';
 
 function setOutput(k, v) { if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`); }
@@ -30,13 +37,12 @@ const { App, CFG } = lib;
 
 (async () => {
   if (!KEY && !DRY) { console.log('HIGHLIGHTLY_API_KEY が未設定のため、何もせず終了します（リポジトリの Settings → Secrets で設定してください）'); setOutput('changed', 'false'); return; }
-  Object.assign(CFG, { mode: 'api', apiKey: KEY, endpoint: 'direct', leagueId: '84182', seasons: '2025,2026,2027', currentSeason: '2027', daily: 100, reserve: 2, perMatchCap: 9, resetHour: 9, slotEarlyMin: 7 });
+  Object.assign(CFG, { mode: 'api', apiKey: KEY, endpoint: 'direct', leagueId: '84182', seasons: '2025,2026,2027', currentSeason: '2027', daily: 100, reserve: 2, perMatchCap: 9, resetHour: 9, slotEarlyMin: DAEMON ? 0 : 3 });   // 待機型は枠の時刻ちょうど、1回きりの起動は少し前倒し
 
   const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
   const store = JSON.parse(raw || '{}');
   store.matches = store.matches || {}; store.predLog = store.predLog || {};
   const meta = store.meta = store.meta || {}; meta.listed = meta.listed || {}; meta.log = meta.log || [];
-  const before = JSON.stringify({ ...store, meta: { ...meta, cloud: undefined, serverQuota: undefined } });
   App.store = store;
 
   // API の回数（日本時間 9:00 区切り）はデータと一緒に保存して引き継ぐ
@@ -49,29 +55,50 @@ const { App, CFG } = lib;
   let calls = 0; const take = q.take.bind(q); q.take = k => { const ok = take(k); if (ok) calls++; return ok; };
   App.quota = q; App.provider = new lib.HighlightlyProvider(q);
 
-  let stop = '';
-  if (DRY) stop = '動作確認（APIは呼ばない）';
-  else if (q.blocked()) stop = `上限到達のため休止中（${new Date(q.blockedUntil).toISOString()} まで）`;
-  else {
-    try {
-      const now = Date.now(), day = lib.jstDay(now);
-      if (meta.fixturesDay !== day) await lib.fetchToday(day);
-      lib.ensurePlan(day);
-      await lib.runDueSlots(now);
-      for (let k = 0; k < 10; k++) { const u = q.used; await lib.backfill(); if (q.used === u || q.blocked()) break; }
-    } catch (e) { lib.log('[サーバー] エラー: ' + e.message, 'err'); stop = e.message; }
+  // 1回分の処理: 日程 → 更新枠 → 空き枠で過去データ → 再学習・予測ログ → 保存
+  let totalCalls = 0, stop = '';
+  async function cycle() {
+    calls = 0; stop = '';
+    const before = JSON.stringify({ ...store, meta: { ...meta, cloud: undefined, serverQuota: undefined } });
+    if (DRY) stop = '動作確認（APIは呼ばない）';
+    else if (q.blocked()) stop = `上限到達のため休止中（${new Date(q.blockedUntil).toISOString()} まで）`;
+    else {
+      try {
+        const now = Date.now(), day = lib.jstDay(now);
+        if (meta.fixturesDay !== day) await lib.fetchToday(day);
+        lib.ensurePlan(day);
+        await lib.runDueSlots(Date.now());
+        for (let k = 0; k < 10; k++) { const u = q.used; await lib.backfill(); if (q.used === u || q.blocked()) break; }
+      } catch (e) { lib.log('[サーバー] エラー: ' + e.message, 'err'); stop = e.message; }
+    }
+    // 再学習 → 予測ログ（キックオフ前は最新の予測で上書き、キックオフ後は固定、終了後に答え合わせ）
+    const t0 = Date.now(); lib.recompute(true); lib.updatePredLog(Date.now());
+    const trainMs = Date.now() - t0;
+    const after = JSON.stringify({ ...store, meta: { ...meta, cloud: undefined, serverQuota: undefined } });
+    const changed = after !== before; totalCalls += calls;
+    meta.serverQuota = { day: q.day, used: q.used, byKind: q.byKind, blockedUntil: q.blockedUntil || 0, keyFp: keyFp || meta.serverQuota?.keyFp || '' };
+    if (changed) meta.cloud = { updatedAt: Date.now(), calls, used: q.used, remaining: q.left(), stop: stop || `${calls}回取得` };
+    if (changed || !DRY) fs.writeFileSync(file, JSON.stringify(store));
+    if (changed && PUSH_CMD) { try { require('child_process').execSync(PUSH_CMD, { stdio: 'inherit' }); } catch (e) { console.error('保存（push）に失敗: ' + e.message); } }
+    const fin = Object.values(store.matches).filter(m => m.status === 'FT');
+    console.log(new Date().toISOString(), JSON.stringify({ changed, calls, used: q.used, stop, matches: Object.keys(store.matches).length, finished: fin.length, predLog: Object.keys(store.predLog).length, model: App.model ? App.model.nAll : 0, trainMs }));
+    return changed;
   }
+  // 今日の計画で、まだ実行していない枠の最も早い予定時刻（なければ null）
+  const nextSlotAt = () => { const p = meta.plan; if (!p || p.day !== lib.jstDay(Date.now())) return null; const ats = Object.values(p.slots).flat().filter(x => x.state === 'pending').map(x => x.at); return ats.length ? Math.min(...ats) : null; };
 
-  // 再学習 → 予測ログ（キックオフ前は最新の予測で上書き、キックオフ後は固定、終了後に答え合わせ）
-  const t0 = Date.now(); lib.recompute(true); lib.updatePredLog(Date.now());
-  const trainMs = Date.now() - t0;
-
-  const after = JSON.stringify({ ...store, meta: { ...meta, cloud: undefined, serverQuota: undefined } });
-  const changed = after !== before;
-  meta.serverQuota = { day: q.day, used: q.used, byKind: q.byKind, blockedUntil: q.blockedUntil || 0, keyFp: keyFp || meta.serverQuota?.keyFp || '' };
-  if (changed) meta.cloud = { updatedAt: Date.now(), calls, used: q.used, remaining: q.left(), stop: stop || `${calls}回取得` };
-  if (changed || !DRY) fs.writeFileSync(file, JSON.stringify(store));
-  setOutput('changed', changed ? 'true' : 'false');
-  const fin = Object.values(store.matches).filter(m => m.status === 'FT');
-  console.log(JSON.stringify({ changed, calls, used: q.used, stop, matches: Object.keys(store.matches).length, finished: fin.length, detail: fin.filter(m => m.detail).length, lineup: fin.filter(m => m.lineup?.home).length, predLog: Object.keys(store.predLog).length, model: App.model ? App.model.nAll : 0, trainMs }));
+  let anyChanged = await cycle(), chain = false;
+  while (DAEMON) {
+    const nx = nextSlotAt(); if (nx == null) break;              // 今日の枠がすべて終わった
+    const now = Date.now();
+    if (nx - now > 7 * 3600e3) break;                              // 次の枠がずっと先なら、いったん終える（定期起動に任せる）
+    if (now - T0 > LIMIT_MS || nx > T0 + LIMIT_MS + 5 * 60e3) { chain = true; break; }   // 上限時間 → 次の実行へ引き継ぐ
+    const wait = Math.min(Math.max(nx - now, 5e3), 15 * 60e3);    // 枠の時刻まで待つ（最長15分ごとに過去データ収集・再学習も行う）
+    console.log(`次の枠 ${new Date(nx).toISOString()} まで ${Math.round(wait / 1000)} 秒待機`);
+    await new Promise(r => setTimeout(r, wait));
+    if (await cycle()) anyChanged = true;
+  }
+  setOutput('changed', anyChanged && !PUSH_CMD ? 'true' : 'false');
+  setOutput('chain', chain ? 'true' : 'false');
+  console.log(JSON.stringify({ totalCalls, chain, minutes: Math.round((Date.now() - T0) / 60e3) }));
 })().catch(e => { console.error(e); process.exit(1); });
