@@ -464,7 +464,8 @@ const FEATS = [
   { k: 'poss', name: 'ボール支配率（直近5）', fmt: v => f1(v) + ' %', desc: '平均ボール支配率の差。' },
   { k: 'xi', name: 'スタメンの主力度', fmt: v => sgn(v * 100, 0) + ' pt', desc: '先発11人それぞれの直近15試合の先発率の平均の差。主力欠場で下がる。' },
   { k: 'rot', name: 'スタメン変更数', fmt: v => sgn(v, 0) + ' 人', desc: '前の試合からの先発入れ替え人数の差。' },
-  { k: 'fm', name: 'フォーメーション相性', fmt: v => f2(v) + ' /試合', desc: '過去の「この布陣 vs 相手の布陣」での平均勝点の差（縮約付き）。' },
+  { k: 'fm', name: 'フォーメーション相性', fmt: v => f2(v) + ' /試合', desc: '過去の「この布陣 vs 相手の布陣」での平均勝点の差（リーグ全体・縮約付き）。' },
+  { k: 'tfm', gate: true, name: 'チーム別の布陣の得手不得手', fmt: v => sgn(v * 100, 1) + ' pt', desc: 'そのチームが「相手が3バック/4バックのとき」「自分が3バック/4バックのとき」に、実力（Elo）から期待される成績をどれだけ上回ってきたかの差。試合数が少ないほど0に縮めた値。' },
   { k: 'cards', name: 'カード枚数（直近5）', fmt: v => f2(v) + ' 枚', desc: '平均カード数（黄1・赤2で換算）の差。' },
   { k: 'susp', name: '前の試合の退場者', fmt: v => sgn(v, 0) + ' 人', desc: '前の試合のレッドカード数の差（出場停止の目安）。' },
   { k: 'rest', name: '休養日数の差', fmt: v => f1(v) + ' 日', desc: '前の試合からの日数の差（2〜14日で打ち切り）。' },
@@ -478,7 +479,18 @@ const W5 = [1, .85, .72, .61, .52];
 function wavg(arr, fn, n = 5) { const a = arr.slice(-n).reverse(); let s = 0, w = 0; a.forEach((x, i) => { const v = fn(x); if (v != null && isFinite(v)) { s += v * (W5[i] ?? .45); w += (W5[i] ?? .45); } }); return w ? s / w : NaN; }
 const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN;
 const RAIN_RE = /rain|snow|drizzle|thunder|shower|sleet|storm|雨|雪/i;
-function newTeam() { return { hist: [], xis: [], lastXI: null, lastForm: null, elo: 1500, season: null }; }
+function newTeam() { return { hist: [], xis: [], lastXI: null, lastForm: null, elo: 1500, season: null, fmv: { opp: {}, own: {}, all: {} } }; }
+/* チーム別の布陣の得手不得手
+   - 布陣は最終ラインの人数で「3バック（3・5で始まる）」「4バック」に分ける（細かい布陣ごとでは1チーム数試合にしかならないため）
+   - 1試合の出来 = 0.5 ×（結果 − Elo から期待される結果）+ 0.5 × 0.45 ×（決定機xG差 − そのチームの直近の平均）。強い相手との対戦の偏りを除く
+   - 古い試合ほど軽く（1試合ごとに ×0.97）、試合数が少ないほど0に縮める（仮想的に「差0」の試合を FMV_K 試合分足す）
+   - そのチームの全体の好不調（全試合の平均）を差し引き、布陣による差だけを残す。布陣を固定しているチームの「自分の布陣」の値は0になる */
+const FMV_K = 8, FMV_DECAY = 0.97;
+const backFam = f => !f ? null : /^[35]/.test(f) ? 'B3' : /^4/.test(f) ? 'B4' : null;
+const FAM_LABEL = { B3: '3バック', B4: '4バック' };
+function fmvGet(t, kind, fam) { const r = t.fmv[kind][fam], a = t.fmv.all.x; if (!r) return 0; const mean = a && a.w ? a.s / a.w : 0; return (r.s - mean * r.w) / (r.w + FMV_K); }
+function fmvAdd(t, kind, fam, v) { if (!fam) return; for (const r of Object.values(t.fmv[kind])) { r.s *= FMV_DECAY; r.w *= FMV_DECAY; } const r = t.fmv[kind][fam] = t.fmv[kind][fam] || { s: 0, w: 0, n: 0 }; r.s += v; r.w += 1; r.n++; }
+function fmvTeamScore(t, ownF, oppF) { const o = backFam(ownF), p = backFam(oppF); if (!o || !p) return NaN; return fmvGet(t, 'opp', p) + fmvGet(t, 'own', o); }
 function cardsOf(m, side) { if (m.cards?.[side]) return m.cards[side]; const s = m.stats?.[side]; if (s && s.yellow != null) return { y: s.yellow, r: s.red || 0 }; return null; }
 
 function featuresFor(m, th, ta, H2H, FM, REF, lg) {
@@ -502,6 +514,7 @@ function featuresFor(m, th, ta, H2H, FM, REF, lg) {
   let rateH = NaN, rateA = NaN;
   if (fH && fA) { const rate = k => { const r = FM[k]; return ((r?.pts || 0) + 1.35 * 6) / ((r?.n || 0) + 6); }; rateH = rate(fH + '|' + fA); rateA = rate(fA + '|' + fH); }
   x.fm = rateH - rateA;
+  x.tfm = fmvTeamScore(th, fH, fA) - fmvTeamScore(ta, fA, fH);
   x.cards = wavg(th.hist, q => q.cards) - wavg(ta.hist, q => q.cards);
   const lh = th.hist.at(-1), la = ta.hist.at(-1);
   x.susp = lh && la && lh.red != null && la.red != null ? lh.red - la.red : NaN;
@@ -524,6 +537,13 @@ function updateState(m, th, ta, H2H, FM, REF, lg) {
   const rec = (home, gf, ga, pts, s, o, c) => ({ ko: m.ko, season: m.season, home, gf, ga, pts, xgF: s?.xg ?? null, xgA: o?.xg ?? null, sotF: s?.sot ?? null, sotA: o?.sot ?? null, poss: s?.poss ?? null, cards: c ? c.y + 2 * c.r : null, red: c ? c.r : null });
   th.hist.push(rec(true, hg, ag, pH, sH, sA, cH)); ta.hist.push(rec(false, ag, hg, pA, sA, sH, cA));
   const exp = 1 / (1 + Math.pow(10, (ta.elo - th.elo - 60) / 400)); const sc = hg > ag ? 1 : hg === ag ? .5 : 0; const gd = Math.abs(hg - ag);
+  if (fH && fA) {
+    const perf = (t, res, xgd) => { const base = wavg(t.hist.slice(0, -1), q => q.xgF != null && q.xgA != null ? q.xgF - q.xgA : null, 10); const rx = xgd != null && isFinite(base) ? clamp(xgd - base, -3, 3) : null; return rx == null ? res : 0.5 * res + 0.5 * 0.45 * rx; };
+    const xgdH = sH?.xg != null && sA?.xg != null ? sH.xg - sA.xg : null;
+    const vH = perf(th, sc - exp, xgdH), vA = perf(ta, (1 - sc) - (1 - exp), xgdH == null ? null : -xgdH);
+    fmvAdd(th, 'opp', backFam(fA), vH); fmvAdd(th, 'own', backFam(fH), vH); fmvAdd(th, 'all', 'x', vH);
+    fmvAdd(ta, 'opp', backFam(fH), vA); fmvAdd(ta, 'own', backFam(fA), vA); fmvAdd(ta, 'all', 'x', vA);
+  }
   const mult = gd <= 1 ? 1 : gd === 2 ? 1.5 : (11 + gd) / 8; const d = 22 * mult * (sc - exp); th.elo += d; ta.elo -= d;
   if (m.lineup?.home?.starters?.length) { th.xis.push(m.lineup.home.starters); th.xis = th.xis.slice(-15); th.lastXI = m.lineup.home.starters; }
   if (m.lineup?.away?.starters?.length) { ta.xis.push(m.lineup.away.starters); ta.xis = ta.xis.slice(-15); ta.lastXI = m.lineup.away.starters; }
@@ -550,7 +570,7 @@ function buildFeatures(list) {
     rows.push({ m, x: featuresFor(m, th, ta, H2H, FM, REF, lg), lam: poissonLams(th, ta, lg), label: done ? (m.hg > m.ag ? 0 : m.hg === m.ag ? 1 : 2) : null, enough: th.hist.length >= 3 && ta.hist.length >= 3 });
     if (done) updateState(m, th, ta, H2H, FM, REF, lg);
   }
-  return { rows, lg };
+  return { rows, lg, teams: T };
 }
 function standardize(rows) {
   const F = FEATS.length, mu = Array(F).fill(0), sd = Array(F).fill(1);
@@ -614,9 +634,20 @@ function trainHier(S, y, w, lam, lamG, init, iters) {
   return M;
 }
 function evalSet(M, S, y, offG = -2) { let ll = 0, acc = 0, br = 0; S.forEach((s, i) => { const p = probsOf(M, s, -1, offG); ll -= Math.log(Math.max(p[y[i]], 1e-9)); if (p.indexOf(Math.max(...p)) === y[i]) acc++; br += p.reduce((t, v, c) => t + (v - (c === y[i] ? 1 : 0)) ** 2, 0); }); const n = S.length || 1; return { ll: ll / n, acc: acc / n, brier: br / n }; }
+/* gate 付きの要素（データが少ないうちは雑音になりやすいもの）は、入れた場合と入れない場合の両方を学習し、
+   検証データの対数損失が良いほうを採用する。外した要素は標準化の幅を無限大にして常に0として扱う */
 function fitModel(rows) {
+  const gated = FEATS.map((f, j) => f.gate ? j : -1).filter(j => j >= 0);
+  const on = fitCore(rows, []); if (!on || !gated.length) return on;
+  const off = fitCore(rows, gated); if (!off) return on;
+  const pick = off.met.ll <= on.met.ll ? off : on;
+  pick.gates = Object.fromEntries(gated.map(j => [FEATS[j].k, { on: pick === on, dll: off.met.ll - on.met.ll }]));
+  return pick;
+}
+function fitCore(rows, offFeats) {
   const tr = rows.filter(r => r.label != null && r.enough); if (tr.length < 60) return null;
   const ctx = { norm: standardize(tr), snorm: standardizeSide(tr) }; const last = tr[tr.length - 1].m.ko;
+  offFeats.forEach(j => { ctx.norm.mu[j] = 0; ctx.norm.sd[j] = Infinity; });
   const S = tr.map(r => sampleOf(r, ctx)), y = tr.map(r => r.label), w = tr.map(r => Math.exp(-(last - r.m.ko) / DAY / 500));
   const cut = Math.floor(tr.length * 0.8);
   const St = S.slice(0, cut), yt = y.slice(0, cut), wt = w.slice(0, cut), Sv = S.slice(cut), yv = y.slice(cut);
@@ -1179,7 +1210,7 @@ function renderFactors() {
     grid.append(h('div', { class: 'dir' }, `${dirTxt}・データ有り ${pct(M.cover[o.j])}`));
   });
   el.append(h('div', { class: 'panel' }, h('h2', null, '要素ごとの影響度'), h('div', { class: 'sub' }, 'リーグ共通の重みについてのPermutation importance: 検証データでその要素だけをシャッフルしたとき、対数損失がどれだけ悪化するか（×1000）。大きいほど予測に効いている。'), grid));
-  el.append(teamPanel(M));
+  el.append(teamPanel(M)); el.append(fmvPanel(M));
   // calibration
   if (M.calib.length >= 2) {
     const W = 320, H = 220, L = 36, B = 30, T = 10, R = 10; const x = p => L + p * (W - L - R), y = p => T + (1 - p) * (H - T - B);
@@ -1207,6 +1238,19 @@ function teamPanel(M) {
     h('div', { class: 'tscroll' }, h('table', null, h('thead', null, h('tr', null, h('th', null, '要素'), h('th', { class: 'num' }, 'τ'), h('th', { class: 'num' }, 'チーム差の目安'), h('th', { class: 'num' }, '外すと悪化(×1000)'))), h('tbody', null, tauRows))),
     h('h3', null, 'チーム × 要素'),
     h('div', { class: 'sub' }, 'セルの値: 平均的な試合で、その条件のときに (勝率 − 敗率) がリーグ共通の効果からさらに何pt動くか。緑はその条件で強くなる、赤は弱くなるチーム。'),
+    h('div', { class: 'tscroll' }, h('table', { class: 'heat' }, h('thead', null, head), h('tbody', null, body))));
+}
+function fmvPanel(M) {
+  const T = App.feat?.teams || {}; const names = {}; Object.values(App.store.matches).forEach(m => { names[m.homeId] = m.homeName; names[m.awayId] = m.awayName; });
+  const j = FEATS.findIndex(f => f.k === 'tfm'); const imp = M.imp?.[j];
+  const ids = Object.keys(T).filter(id => names[id] && Object.keys(T[id].fmv.opp).length).sort((a, b) => names[a].localeCompare(names[b], 'ja'));
+  const cell = (t, kind, fam) => { const r = t.fmv[kind][fam]; const v = fmvGet(t, kind, fam) * 100; const a = Math.min(70, Math.abs(v) * 7);
+    return h('td', { class: 'num hm', style: `background:color-mix(in srgb, ${v >= 0 ? 'var(--home)' : 'var(--away)'} ${a}%, transparent)`, title: `${r?.n || 0}試合` }, r?.n ? `${Math.abs(v) < 0.5 ? '·' : sgn(v, 1)}（${r.n}）` : '—'); };
+  const head = h('tr', null, h('th', null, 'チーム'), h('th', null, '最近の布陣'), h('th', { class: 'num' }, '相手が3バック'), h('th', { class: 'num' }, '相手が4バック'), h('th', { class: 'num' }, '自分が3バック'), h('th', { class: 'num' }, '自分が4バック'));
+  const body = ids.map(id => { const t = T[id]; return h('tr', null, h('td', null, names[id]), h('td', null, t.lastForm || '—'), cell(t, 'opp', 'B3'), cell(t, 'opp', 'B4'), cell(t, 'own', 'B3'), cell(t, 'own', 'B4')); });
+  const nFm = Object.values(App.store.matches).filter(m => m.status === 'FT' && m.lineup?.home?.formation && m.lineup?.away?.formation).length;
+  return h('div', { class: 'panel' }, h('h2', null, 'チーム別の布陣の得手不得手'),
+    h('div', { class: 'sub' }, `値: その条件の試合で、実力（Elo）から期待される結果を、そのチームのふだん（全試合の平均）よりどれだけ上回ったか（pt、+10 で期待勝率を約10pt上回る相当）。布陣を固定しているチームの「自分が◯バック」は差が出ません。括弧内は試合数。試合数が少ないほど0に縮めています（${FMV_K}試合分の「差なし」を足した値）。布陣が分かっている終了試合は ${nFm} 試合で、過去分のスタメンを集めるにつれて増えます。` + (() => { const g = M.gates?.tfm; if (!g) return ''; return g.on ? ` 予測に採用中（入れたほうが検証データの対数損失が ${(g.dll * 1000).toFixed(1)}×10⁻³ 良い）。` : ` 今は予測に使っていません（入れると検証データの対数損失が ${(-g.dll * 1000).toFixed(1)}×10⁻³ 悪化し、今のデータ量では偶然と区別できないため）。再学習のたびに比べ直し、効くようになれば自動で採用します。`; })()),
     h('div', { class: 'tscroll' }, h('table', { class: 'heat' }, h('thead', null, head), h('tbody', null, body))));
 }
 function cloudPanel() {
