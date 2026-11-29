@@ -900,7 +900,7 @@ function trimPlan() {
   const plan = App.store.meta.plan; if (!plan || !isApi()) return;
   const avail = App.quota.left() - (CFG.reserve || 0), until = nextReset();
   const pend = Object.entries(plan.slots).flatMap(([id, ss]) => ss.filter(x => x.state === 'pending' && x.at < until).map(x => ({ id, x })));
-  if (pend.length <= avail) return;
+  if (pend.length <= Math.max(0, avail)) return;
   const pr = x => x.retried ? 10 : (SLOT_DEFS.find(d => d.label === x.label)?.prio ?? 10);
   pend.sort((a, b) => pr(b.x) - pr(a.x) || b.x.at - a.x.at);
   const drop = pend.slice(0, pend.length - Math.max(0, avail));
@@ -937,8 +937,6 @@ function nextBackfillStep() {
     if (!L.done) return async () => { const r = await App.provider.listMatches({ season, offset: L.offset }, 'list'); r.matches.forEach(mergeMatch); L.offset += 100; L.total = r.total; if (L.offset >= r.total || !r.matches.length) { L.done = true; L.at = Date.now(); } log(`${season}シーズンの日程・結果を取得（${Math.min(L.offset, r.total)}/${r.total}）`); App.retrain = true; };
   }
   const today = jstDay(Date.now());
-  const stale = Object.values(App.store.matches).filter(m => (m.status === 'NS' || m.status === 'LIVE' || m.status === 'HT') && jstDay(m.ko) !== today && m.ko < Date.now() - 3 * 3600e3 && !m.detailTried).sort((a, b) => b.ko - a.ko)[0];
-  if (stale) return async () => { const d = await App.provider.matchDetail(stale.id, null, 'history'); stale.detailTried = true; mergeMatch(d); App.retrain = true; };
   const fin = Object.values(App.store.matches).filter(m => m.status === 'FT' && jstDay(m.ko) !== today).sort((a, b) => b.ko - a.ko);
   const needD = m => !m.detail && !m.detailTried, needL = m => !m.lineup?.home && !m.lineupTried;
   const nx = fin.find(m => needD(m) || needL(m));
@@ -946,8 +944,21 @@ function nextBackfillStep() {
   if (needD(nx)) return async () => { const d = await App.provider.matchDetail(nx.id, null, 'history'); nx.detailTried = true; mergeMatch(d); App.retrain = true; };
   return async () => { const lu = await App.provider.lineups(nx.id, null, 'hlineup'); nx.lineupTried = true; if (lu.home || lu.away) nx.lineup = lu; App.retrain = true; };
 }
+// キックオフから3時間以上たつのに終了になっていない試合（結果の取得が追加時間中だった等）。今日の試合も、更新枠が残っていなければ対象
+function staleMatch() {
+  const pend = new Set(Object.entries(App.store.meta.plan?.slots || {}).filter(([, ss]) => ss.some(x => x.state === 'pending')).map(([id]) => id));
+  return Object.values(App.store.matches).filter(m => (m.status === 'NS' || m.status === 'LIVE' || m.status === 'HT') && m.ko < Date.now() - 3 * 3600e3 && !m.detailTried && !pend.has(m.id)).sort((a, b) => b.ko - a.ko)[0];
+}
 async function backfill() {
   let n = 0;
+  // 結果が確定していない試合を先に直す（結果の取り直しと同じく予備の回数を使ってよい）
+  for (let k = 0; k < 5; k++) {
+    if (App.quota.blocked() || App.quota.left() - remainingPlanned() <= 0) break;
+    const st = staleMatch(); if (!st) break;
+    try { const d = await App.provider.matchDetail(st.id, null, 'history'); st.detailTried = true; mergeMatch(d); App.retrain = true; App.dirty = true; log(`${st.homeName} vs ${st.awayName}: 結果を再取得 ${st.status === 'FT' ? '終了' : st.status} ${st.hg ?? '-'}-${st.ag ?? '-'}`); }
+    catch (e) { log('結果の再取得に失敗 – ' + e.message, 'err'); break; }
+    await sleep(1200);
+  }
   while (n < 12) {
     if (App.quota.blocked()) break;
     const surplus = App.quota.left() - remainingPlanned() - CFG.reserve; if (surplus <= 0) break;
