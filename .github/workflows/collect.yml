@@ -1,6 +1,7 @@
 name: J1 データ収集
 
-# 15分ごと（毎時 2・17・32・47分）。試合日はどれか1回が当たれば、その実行が最後の枠まで待機して取得する。手動実行も可
+# サーバーは常時動き続け、約5時間40分ごとに自分で次の実行を起動して引き継ぐ。
+# 下の15分ごとの定期起動は、引き継ぎが途切れたときの保険（動いている間は順番待ちになり、すぐ終わる）。手動実行も可
 on:
   schedule:
     - cron: '2,17,32,47 * * * *'
@@ -37,6 +38,7 @@ jobs:
           HIGHLIGHTLY_API_KEY: ${{ secrets.HIGHLIGHTLY_API_KEY }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PUSH_CMD: bash server/push.sh
+          ALWAYS_ON: '1'   # 試合のない日も終わらずに動き続け、約5時間40分ごとに次の実行へ引き継ぐ
         run: node server/collect.js work/data.json --daemon
 
       - name: 次の実行へ引き継ぐ（上限時間に達し、今日の枠が残っているとき）

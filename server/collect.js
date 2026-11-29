@@ -18,6 +18,8 @@ const DRY = process.argv.includes('--dry');
 const DAEMON = process.argv.includes('--daemon') && !DRY;
 const PUSH_CMD = process.env.PUSH_CMD || '';
 const LIMIT_MS = Number(process.env.DAEMON_LIMIT_MIN || 340) * 60e3;
+// ALWAYS_ON=1: 試合のない時間も終わらずに15分ごとに処理を続け、上限時間で次の実行へ引き継ぐ（GitHub の定期起動に頼らない）
+const ALWAYS_ON = process.env.ALWAYS_ON === '1';
 const T0 = Date.now();
 const KEY = process.env.HIGHLIGHTLY_API_KEY || '';
 
@@ -91,12 +93,17 @@ const { App, CFG } = lib;
 
   let anyChanged = await cycle(), chain = false;
   while (DAEMON) {
-    const nx = nextSlotAt(); if (nx == null) break;              // 今日の枠がすべて終わった
-    const now = Date.now();
-    if (nx - now > 7 * 3600e3) break;                              // 次の枠がずっと先なら、いったん終える（定期起動に任せる）
-    if (now - T0 > LIMIT_MS || nx > T0 + LIMIT_MS + 5 * 60e3) { chain = true; break; }   // 上限時間 → 次の実行へ引き継ぐ
-    const wait = Math.min(Math.max(nx - now, 5e3), 15 * 60e3);    // 枠の時刻まで待つ（最長15分ごとに過去データ収集・再学習も行う）
-    console.log(`次の枠 ${new Date(nx).toISOString()} まで ${Math.round(wait / 1000)} 秒待機`);
+    const nx = nextSlotAt(), now = Date.now();
+    if (!ALWAYS_ON) {
+      if (nx == null) break;                                       // 今日の枠がすべて終わった
+      if (nx - now > 7 * 3600e3) break;                            // 次の枠がずっと先なら、いったん終える（定期起動に任せる）
+    }
+    if (now - T0 > LIMIT_MS || (nx != null && nx > T0 + LIMIT_MS + 5 * 60e3 && nx - now < 15 * 60e3)) { chain = true; break; }   // 上限時間 → 次の実行へ引き継ぐ
+    // 次の枠の時刻まで待つ。枠がなければ15分（最長15分ごとに過去データ収集・再学習、日付が変われば日程取得と計画作り）
+    // 時刻を過ぎても残っている枠（上限到達などで実行できなかったもの）は、15分後に再確認する（空回りしない）
+    const target = nx != null && nx > now ? nx : now + 15 * 60e3;
+    const wait = Math.min(Math.max(target - now, 5e3), 15 * 60e3, Math.max(5e3, T0 + LIMIT_MS - now + 1e3));
+    console.log(nx != null && nx > now ? `次の枠 ${new Date(nx).toISOString()} まで ${Math.round(wait / 1000)} 秒待機` : `${Math.round(wait / 1000)} 秒待機`);
     await new Promise(r => setTimeout(r, wait));
     if (await cycle()) anyChanged = true;
   }
