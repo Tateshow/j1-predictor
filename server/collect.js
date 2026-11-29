@@ -37,7 +37,7 @@ const { App, CFG } = lib;
 
 (async () => {
   if (!KEY && !DRY) { console.log('HIGHLIGHTLY_API_KEY が未設定のため、何もせず終了します（リポジトリの Settings → Secrets で設定してください）'); setOutput('changed', 'false'); return; }
-  Object.assign(CFG, { mode: 'api', apiKey: KEY, endpoint: 'direct', leagueId: '84182', seasons: '2025,2026,2027', currentSeason: '2027', daily: 100, reserve: 2, perMatchCap: 9, resetHour: 9, slotEarlyMin: DAEMON ? 0 : 3 });   // 待機型は枠の時刻ちょうど、1回きりの起動は少し前倒し
+  Object.assign(CFG, { mode: 'api', apiKey: KEY, endpoint: 'direct', leagueId: '84182', seasons: '2025,2026,2027', currentSeason: '2027', daily: 100, reserve: 5, perMatchCap: 9, resetHour: 9, slotEarlyMin: DAEMON ? 0 : 3 });   // 待機型は枠の時刻ちょうど、1回きりの起動は少し前倒し
 
   const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
   const store = JSON.parse(raw || '{}');

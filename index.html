@@ -879,13 +879,15 @@ async function execSlot(m, s) {
       const snapNow = m.live?.at(-1);
       log(`${m.homeName} vs ${m.awayName}: ${s.label} 更新 ${m.status === 'NS' ? '試合前' : `${liveLabel(snapNow || { label: s.label })} ${m.hg ?? '-'}-${m.ag ?? '-'}`}`);
       retimeMatch(m);
-      const plan = App.store.meta.plan, canRetry = !s.retried && App.quota.left() > remainingPlanned() + 1;
+      // 取り直しの判定: 実行中のこの枠自身は数えない。結果の取り直しは予備（reserve）を使ってよい、試合中の取り直しは予備に手を付けない
+      s.state = 'done';
+      const plan = App.store.meta.plan, spare = App.quota.left() - remainingPlanned(), canRetry = !s.retried && spare > (CFG.reserve || 0);
       if (s.kind === 'final') {
         if (m.status === 'FT') App.retrain = true;
-        else if (canRetry) plan.slots[m.id].push({ kind: 'final', label: '結果(再)', at: Date.now() + 10 * MIN, state: 'pending', retried: true });
+        else if (!s.retried && spare > 0) plan.slots[m.id].push({ kind: 'final', label: '結果(再)', at: Date.now() + 10 * MIN, state: 'pending', retried: true });
       } else if (s.kind === 'live' && s.tgt != null && canRetry && m.status !== 'FT') {
-        // 目標の試合時間より2分以上早く取ってしまった（キックオフが大きく遅れた等）→ 見積もり直した時刻に1回だけ取り直す
-        const early = m.status === 'NS' || (s.tgt === 'HT' ? (m.status === 'LIVE' && (m.minute ?? 0) <= 45) : (m.status === 'LIVE' && (m.minute ?? 0) < s.tgt - 1) || (m.status === 'HT' && s.tgt > 45));
+        // 目標の試合時間より早く取ってしまった（キックオフが大きく遅れた等）→ 見積もり直した時刻に1回だけ取り直す
+        const early = m.status === 'NS' || (s.tgt === 'HT' ? (m.status === 'LIVE' && (m.minute ?? 0) <= 45) : (m.status === 'LIVE' && (m.minute ?? 0) < s.tgt) || (m.status === 'HT' && s.tgt > 45));
         if (early) { const at = Math.max(Date.now() + 2 * MIN, slotTargetAt(m, s.tgt)); plan.slots[m.id].push({ kind: 'live', label: s.label + '(再)', tgt: s.tgt, at, state: 'pending', retried: true }); plan.slots[m.id].sort((a, b) => a.at - b.at); log(`${m.homeName} vs ${m.awayName}: ${s.label} が早すぎたため ${fmtTime(at)} に取り直し`); }
       }
     }
