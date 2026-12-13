@@ -956,10 +956,18 @@ function nextBackfillStep() {
   for (const lid of leagueIds()) for (const season of seasons) {
     const key = lid === CFG.leagueId ? season : `${lid}:${season}`;
     const L = meta.listed[key] = meta.listed[key] || { offset: 0, total: null, done: false };
-    if (season === CFG.currentSeason && L.done && Date.now() - (L.at || 0) > (lid === CFG.leagueId ? 3 : 1) * DAY) { L.offset = 0; L.done = false; }
+    // 今のシーズンは定期的に一覧を取り直す（日程変更・結果の反映）。J2 は Highlightly のシーズン表記が J1 と違うため、最近30日に試合があるシーズンを「今のシーズン」とみなし、週1回
+    const active = lid === CFG.leagueId ? season === CFG.currentSeason : Object.values(App.store.matches).some(m => lgOf(m) === lid && m.season === season && m.ko > Date.now() - 30 * DAY);
+    if (active && L.done && Date.now() - (L.at || 0) > (lid === CFG.leagueId ? 3 : 7) * DAY) { L.offset = 0; L.done = false; }
     if (!L.done) return async () => { const r = await App.provider.listMatches({ league: lid, season, offset: L.offset }, 'list'); r.matches.forEach(mergeMatch); L.offset += 100; L.total = r.total; if (L.offset >= r.total || !r.matches.length) { L.done = true; L.at = Date.now(); } log(`${season}シーズンの日程・結果を取得（${Math.min(L.offset, r.total)}/${r.total}）`); App.retrain = true; };
   }
   const today = jstDay(Date.now());
+  // J2 の結果: キックオフから3時間たっても終了になっていない試合の日付ごとに、その日の一覧を1回取る（1日分で全試合の結果が入る）
+  if (j2Id()) {
+    const done = meta.j2Days = meta.j2Days || {};
+    const day = Object.values(App.store.matches).filter(m => isJ2(m) && (m.status === 'NS' || m.status === 'LIVE' || m.status === 'HT') && m.ko < Date.now() - 3 * 3600e3 && m.ko > Date.now() - 14 * DAY).map(m => jstDay(m.ko)).filter(d => { const x = done[d]; return !x || (x.n < 3 && Date.now() - x.at > 6 * 3600e3); }).sort().pop();   // 未反映なら6時間おきに最大3回
+    if (day) return async () => { const r = await App.provider.listMatches({ league: j2Id(), date: day }, 'list'); r.matches.forEach(mergeMatch); done[day] = { at: Date.now(), n: (done[day]?.n || 0) + 1 }; App.retrain = true; log(`J2 ${day} の結果を取得（${r.matches.filter(m => m.status === 'FT').length}/${r.matches.length}試合終了）`); };
+  }
   const fin = Object.values(App.store.matches).filter(m => m.status === 'FT' && jstDay(m.ko) !== today).sort((a, b) => b.ko - a.ko);
   const needD = m => !m.detail && !m.detailTried, needL = m => !isJ2(m) && !m.lineup?.home && !m.lineupTried;   // J2 はスタメンを集めない（回数節約）
   const nx = fin.find(m => needD(m) || needL(m));
