@@ -1114,8 +1114,34 @@ function renderPredict() {
    2等・3等は「選んだ組み合わせのどれかが1試合・2試合だけ外れる」確率（各試合の外れ確率のポアソン二項分布） */
 const TOTO_KINDS = { toto: { n: 13, label: 'toto', prizes: ['1等（全的中）', '2等（1試合外れ）', '3等（2試合外れ）'], budget: 1600 }, mini: { n: 5, label: 'mini toto', prizes: ['当せん（全的中）'], budget: 400 } };
 const TOTO_MARK = ['1', '0', '2'];
-function totoLoad() { const d = LS.get('j1lab.toto', null) || {}; return { kind: d.kind || 'toto', budget: { toto: 1600, mini: 400, ...(d.budget || {}) }, picks: { toto: [], mini: [], ...(d.picks || {}) }, manual: d.manual || {} }; }
+function totoLoad() { const d = LS.get('j1lab.toto', null) || {}; return { kind: d.kind || 'toto', budget: { toto: 1600, mini: 400, ...(d.budget || {}) }, picks: { toto: [], mini: [], ...(d.picks || {}) }, manual: d.manual || {}, src: d.src || {} }; }
 function totoSave(st) { LS.set('j1lab.toto', st); }
+/* 公式の対象試合（サーバーが toto-dream.com の各回の「くじ情報」から読み取り、meta.toto に保存）。
+   取り込んだ回の試合が全部終わるまではその回を表示し、終わったら次の回へ自動で切り替える。手で試合を選び直したら自動では上書きしない */
+const TOTO_SETS = { toto: [['toto', '']], mini: [['miniA', 'A組'], ['miniB', 'B組']] };
+function totoRounds(kind) { return (App.store.meta?.toto?.rounds || []).flatMap(r => TOTO_SETS[kind].filter(([s]) => r.sets[s]).map(([set, lab]) => ({ r, set, lab }))); }
+function totoFind(x) {
+  if (!x.hid || !x.aid) return null; const t = Date.parse(x.date + 'T12:00:00+09:00'); let best = null;
+  for (const m of Object.values(App.store.matches)) if (m.homeId === x.hid && m.awayId === x.aid && Math.abs(m.ko - t) < 2 * DAY && (!best || Math.abs(m.ko - t) < Math.abs(best.ko - t))) best = m;
+  return best;
+}
+function totoApply(st, kind, o) {
+  for (const id of st.picks[kind] || []) if (st.manual[id]?.auto) delete st.manual[id];
+  st.picks[kind] = o.r.sets[o.set].map(x => { const m = totoFind(x); if (m) return m.id; const id = `tt${o.r.id}${o.set}${x.no}`; st.manual[id] = { home: x.home, away: x.away, probs: baseProbs(), auto: true, date: x.date, ko: x.ko }; return id; });
+  st.src[kind] = { round: o.r.id, set: o.set };
+}
+function totoAuto(st, kind) {
+  const list = totoRounds(kind), picks = st.picks[kind] || [], src = st.src[kind];
+  if (!list.length || (picks.length && !src)) return false;
+  const today = jstDay(Date.now());
+  const cur = src ? list.find(o => o.r.id === src.round && o.set === src.set) : null;
+  const tgt = cur && cur.r.last >= today ? cur : list.find(o => o.r.last >= today) || cur;
+  if (!tgt) return false;
+  const ids = tgt.r.sets[tgt.set].map(x => totoFind(x)?.id || `tt${tgt.r.id}${tgt.set}${x.no}`);
+  if (cur === tgt && ids.join() === picks.join()) return false;
+  totoApply(st, kind, tgt); return true;
+}
+const totoLabel = o => `第${o.r.id}回 ${o.set === 'toto' ? 'toto' : 'mini toto ' + o.lab}（販売終了 ${fmtDate(Date.parse(o.r.saleEnd + 'T12:00:00+09:00'))}）`;
 function totoProbs(id, st) {
   const man = st.manual[id]; if (man) return { probs: man.probs, src: '手入力' };
   const m = App.store.matches[id]; if (!m) return null;
@@ -1139,6 +1165,8 @@ const odds1 = p => p > 0 ? `約 ${Math.round(1 / p).toLocaleString('ja-JP')} 分
 function renderToto() {
   const el = $('#view-toto'); el.replaceChildren(); const st = totoLoad(); const K = TOTO_KINDS[st.kind];
   const save = () => { totoSave(st); renderToto(); };
+  const manualEdit = () => { st.src[st.kind] = null; };   // 手で選び直した → 自動の取り込みで上書きしない
+  if (totoAuto(st, st.kind)) totoSave(st);
   el.append(h('div', { class: 'seg', role: 'group', 'aria-label': 'くじの種類' }, Object.entries(TOTO_KINDS).map(([k, v]) => h('button', { 'aria-pressed': String(st.kind === k), onclick: () => { st.kind = k; save(); } }, `${v.label}（${v.n}試合）`))));
   if (!j2Id() && CFG.mode !== 'demo') el.append(h('div', { class: 'notice warn' }, 'J2 のデータをまだ取得していません。サーバーが J2 の日程・結果を集めると、J2 の試合も選べるようになります（それまでは手入力で追加できます）。'));
   const picks = st.picks[st.kind] = (st.picks[st.kind] || []).filter(id => App.store.matches[id] || st.manual[id]);
@@ -1146,15 +1174,27 @@ function renderToto() {
   const now = Date.now();
   const cand = Object.values(App.store.matches).filter(m => m.ko && m.status === 'NS' && m.ko > now && m.ko - now < 16 * DAY && !picks.includes(m.id)).sort((a, b) => a.ko - b.ko);
   const full = picks.length >= K.n;
+  const offi = totoRounds(st.kind), srcNow = st.src[st.kind];
+  if (offi.length || App.store.meta?.toto) {
+    const curO = srcNow ? offi.find(o => o.r.id === srcNow.round && o.set === srcNow.set) : null;
+    const osel = h('select', { 'aria-label': '開催回' }, offi.map((o, i) => h('option', { value: String(i) }, totoLabel(o))));
+    if (curO) osel.value = String(offi.indexOf(curO));
+    el.append(h('div', { class: 'panel' }, h('h2', null, '公式の対象試合'),
+      h('div', { class: 'sub' }, curO ? `${totoLabel(curO)} の対象試合を自動で読み込んでいます。この回の試合がすべて終わると、次の回に切り替わります。`
+        : picks.length ? '手で選んだ試合を表示しています（自動では上書きしません）。公式の対象試合に戻すには、下で回を選んで「読み込む」を押してください。'
+        : '販売中・発表済みの回がまだありません。発表されると自動で読み込みます。'),
+      offi.length ? h('div', { class: 'btns' }, osel, h('button', { class: 'btn', onclick: () => { totoApply(st, st.kind, offi[+osel.value]); save(); } }, '読み込む')) : null,
+      h('div', { class: 'sub' }, `対象試合の出典: ${App.store.meta?.toto?.src || 'スポーツくじオフィシャルサイト（toto-dream.com）'}。サーバーが半日に1回確認しています${App.store.meta?.toto?.at ? `（最終確認 ${fmtDate(App.store.meta.toto.at)} ${fmtTime(App.store.meta.toto.at)}）` : ''}。購入前に必ず公式サイトで対象試合を確かめてください。`)));
+  }
   const panelSel = h('div', { class: 'panel' }, h('h2', null, `対象試合（${picks.length} / ${K.n}）`),
-    h('div', { class: 'sub' }, `くじの対象試合を、販売サイトの順番どおりに下の候補から追加してください。J3 など候補にない試合は「手入力で追加」で確率を入れてください。判定は90分間の結果です（1=ホーム勝ち、0=引き分け、2=アウェイ勝ち）。`));
+    h('div', { class: 'sub' }, `公式の対象試合がないときは、販売サイトの順番どおりに下の候補から追加してください。J3 など候補にない試合は「手入力で追加」で確率を入れてください。判定は90分間の結果です（1=ホーム勝ち、0=引き分け、2=アウェイ勝ち）。`));
   if (picks.length) panelSel.append(h('div', { class: 'tscroll' }, h('table', null,
     h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, '試合'), h('th', { class: 'num' }, '1'), h('th', { class: 'num' }, '0'), h('th', { class: 'num' }, '2'), h('th', null, '確率の出所'), h('th', null, ''))),
     h('tbody', null, picks.map((id, i) => { const m = App.store.matches[id], man = st.manual[id], tp = totoProbs(id, st);
-      const name = m ? `${isJ2(m) ? 'J2 ' : ''}${fmtDate(m.ko)} ${fmtTime(m.ko)} ${m.homeName} – ${m.awayName}` : `${man.home} – ${man.away}`;
+      const name = m ? `${isJ2(m) ? 'J2 ' : ''}${fmtDate(m.ko)} ${fmtTime(m.ko)} ${m.homeName} – ${m.awayName}` : `${man.date ? fmtDate(Date.parse(man.date + 'T12:00:00+09:00')) + ' ' + man.ko + ' ' : ''}${man.home} – ${man.away}${man.auto ? '（データにない試合）' : ''}`;
       const res = m && m.status === 'FT' && m.hg != null ? `（結果 ${m.hg}-${m.ag} → ${TOTO_MARK[cls(m.hg, m.ag)]}）` : '';
       return h('tr', null, h('td', { class: 'num' }, String(i + 1)), h('td', null, name + res), ...tp.probs.map(p => h('td', { class: 'num' }, pct(p))), h('td', null, tp.src),
-        h('td', null, h('button', { class: 'linkbtn', onclick: () => { st.picks[st.kind] = picks.filter(x => x !== id); if (man) delete st.manual[id]; save(); } }, '外す'), i > 0 ? h('button', { class: 'linkbtn', style: 'margin-left:8px', onclick: () => { const a = picks.slice(); [a[i - 1], a[i]] = [a[i], a[i - 1]]; st.picks[st.kind] = a; save(); } }, '↑') : null));
+        h('td', null, h('button', { class: 'linkbtn', onclick: () => { manualEdit(); st.picks[st.kind] = picks.filter(x => x !== id); if (man) delete st.manual[id]; save(); } }, '外す'), i > 0 ? h('button', { class: 'linkbtn', style: 'margin-left:8px', onclick: () => { manualEdit(); const a = picks.slice(); [a[i - 1], a[i]] = [a[i], a[i - 1]]; st.picks[st.kind] = a; save(); } }, '↑') : null));
     })))));
   if (!full) {
     const byDay = {}; cand.forEach(m => (byDay[jstDay(m.ko)] = byDay[jstDay(m.ko)] || []).push(m));
@@ -1162,14 +1202,14 @@ function renderToto() {
     const sel = h('select', { 'aria-label': '候補の日付' }, days.map(d => h('option', { value: d }, `${fmtDate(Date.parse(d + 'T12:00:00+09:00'))}（${byDay[d].length}試合）`)));
     if (App.totoDay && days.includes(App.totoDay)) sel.value = App.totoDay;
     const list = h('div', null);
-    const fill = () => { App.totoDay = sel.value; list.replaceChildren(...(byDay[sel.value] || []).map(m => h('div', { class: 'btns', style: 'margin:4px 0' }, h('button', { class: 'btn', onclick: () => { st.picks[st.kind] = [...picks, m.id]; save(); } }, '＋'), h('span', null, `${lgName(m)} ${fmtTime(m.ko)} ${m.homeName} – ${m.awayName}`)))); };
+    const fill = () => { App.totoDay = sel.value; list.replaceChildren(...(byDay[sel.value] || []).map(m => h('div', { class: 'btns', style: 'margin:4px 0' }, h('button', { class: 'btn', onclick: () => { manualEdit(); st.picks[st.kind] = [...picks, m.id]; save(); } }, '＋'), h('span', null, `${lgName(m)} ${fmtTime(m.ko)} ${m.homeName} – ${m.awayName}`)))); };
     sel.onchange = fill; fill();
     panelSel.append(h('h3', null, '候補から追加'), days.length ? h('div', null, sel, list) : h('div', { class: 'sub' }, '16日以内の試合がまだありません。'));
     const fh = h('input', { placeholder: 'ホーム', 'aria-label': 'ホームチーム' }), fa = h('input', { placeholder: 'アウェイ', 'aria-label': 'アウェイチーム' });
     const fp = ['1（%）', '0（%）', '2（%）'].map((l, i) => h('input', { type: 'number', min: '0', max: '100', value: String([40, 28, 32][i]), 'aria-label': l, style: 'width:64px' }));
     panelSel.append(h('h3', null, '手入力で追加（J3 など）'), h('div', { class: 'btns' }, fh, fa, ...fp, h('button', { class: 'btn', onclick: () => {
       const v = fp.map(x => Math.max(0, +x.value || 0)), sm = v.reduce((a, b) => a + b, 0) || 1; const id = 'man' + Date.now();
-      st.manual[id] = { home: fh.value || 'ホーム', away: fa.value || 'アウェイ', probs: v.map(x => x / sm) }; st.picks[st.kind] = [...picks, id]; save(); } }, '追加')),
+      manualEdit(); st.manual[id] = { home: fh.value || 'ホーム', away: fa.value || 'アウェイ', probs: v.map(x => x / sm) }; st.picks[st.kind] = [...picks, id]; save(); } }, '追加')),
       h('div', { class: 'sub' }, '確率が分からないときは、ホーム勝ち40%・引き分け28%・アウェイ勝ち32%（Jリーグの平均に近い値）のままで構いません。'));
   }
   el.append(panelSel);

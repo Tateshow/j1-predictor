@@ -12,6 +12,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const toto = require('./toto');
 
 const file = process.argv.find((a, i) => i >= 2 && !a.startsWith('--')) || 'data.json';
 const DRY = process.argv.includes('--dry');
@@ -64,6 +65,7 @@ const { App, CFG } = lib;
   async function cycle() {
     calls = 0; stop = '';
     const before = JSON.stringify({ ...store, meta: { ...meta, cloud: undefined, serverQuota: undefined } });
+    if (!DRY) { try { await toto.updateToto(meta, { log: m => lib.log(m) }); } catch (e) { lib.log('[toto] ' + e.message, 'err'); } }   // toto の対象試合（半日に1回、API回数は使わない）
     if (DRY) stop = '動作確認（APIは呼ばない）';
     else if (q.blocked()) stop = `上限到達のため休止中（${new Date(q.blockedUntil).toISOString()} まで）`;
     else {
