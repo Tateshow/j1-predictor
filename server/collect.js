@@ -33,7 +33,7 @@ const cut = script.indexOf('/* ---------- 6. UI ---------- */');
 if (cut < 0) throw new Error('index.html の UI 区切りが見つかりません');
 const noDom = () => { throw new Error('サーバーでは画面を使いません'); };
 const lib = new Function('document', 'location', 'window', 'localStorage', 'indexedDB',
-  script.slice(0, cut) + '\n;return { App, CFG, Quota, HighlightlyProvider, ensurePlan, runDueSlots, backfill, fetchToday, recompute, updatePredLog, jstDay, quotaDay, log };'
+  script.slice(0, cut) + '\n;return { App, CFG, Quota, HighlightlyProvider, ensurePlan, runDueSlots, backfill, fetchToday, ensureJ2, recompute, updatePredLog, jstDay, quotaDay, log };'
 )({ documentElement: { cloneNode: noDom }, createElement: noDom, querySelector: () => null }, { hostname: 'server' }, {}, undefined, undefined);
 const { App, CFG } = lib;
 
@@ -69,6 +69,7 @@ const { App, CFG } = lib;
     else {
       try {
         const now = Date.now(), day = lib.jstDay(now);
+        await lib.ensureJ2();                                   // J2（toto 用）のリーグIDを一度だけ調べる
         if (meta.fixturesDay !== day) await lib.fetchToday(day);
         lib.ensurePlan(day);
         await lib.runDueSlots(Date.now());

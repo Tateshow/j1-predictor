@@ -169,6 +169,7 @@ svg text{fill:var(--muted);font-family:var(--f-num);font-size:10px}
   </div>
   <nav class="tabs" id="tabs">
     <a href="#predict" data-v="predict">試合予測</a>
+    <a href="#toto" data-v="toto">toto</a>
     <a href="#factors" data-v="factors">要因分析</a>
     <a href="#data" data-v="data">データ収集</a>
     <a href="#config" data-v="config">設定</a>
@@ -177,6 +178,7 @@ svg text{fill:var(--muted);font-family:var(--f-num);font-size:10px}
 
 <main class="wrap">
   <section class="view" id="view-predict"></section>
+  <section class="view" id="view-toto" hidden></section>
   <section class="view" id="view-factors" hidden></section>
   <section class="view" id="view-data" hidden></section>
   <section class="view" id="view-config" hidden></section>
@@ -241,6 +243,13 @@ let CFG = { ...DEFAULT_CFG, ...LS.get('j1lab.cfg', {}) };
 if (!CFG.leagueId) CFG.leagueId = '84182';
 if (CFG.seasons === '2025,2026' && CFG.currentSeason === '2026') { CFG.seasons = '2025,2026,2027'; CFG.currentSeason = '2027'; }
 const saveCfg = () => LS.set('j1lab.cfg', CFG);
+/* リーグ: J1（CFG.leagueId）と J2（toto の対象試合用）。J2 の ID は最初に1回だけ /leagues で調べて data に保存する。
+   リーグの記録がない古い試合は J1 とみなす */
+const j2Id = () => CFG.j2LeagueId || App.store?.meta?.j2LeagueId || '';
+const lgOf = m => m.league || CFG.leagueId;
+const isJ2 = m => !!j2Id() && lgOf(m) === j2Id();
+const leagueIds = () => [CFG.leagueId, j2Id()].filter(Boolean);
+const lgName = m => isJ2(m) ? 'J2' : 'J1';
 // GitHub Pages 版は、サーバー（GitHub Actions）が集めたデータを読むモードに一度だけ切り替える
 try { if (location.hostname.endsWith('github.io') && !CFG.serverMigrated) { CFG.mode = 'cloud'; CFG.serverMigrated = true; saveCfg(); } } catch (e) { }
 
@@ -290,7 +299,7 @@ function normStats(arr, tid) {
 }
 function normMatch(m) {
   const hid = m.homeTeam?.id, aid = m.awayTeam?.id; const [hg, ag] = parseScore(m.state?.score?.current);
-  const o = { id: String(m.id), ko: Date.parse(m.date), round: m.round || null, season: m.league?.season != null ? String(m.league.season) : null, homeId: String(hid), awayId: String(aid), homeName: m.homeTeam?.name, awayName: m.awayTeam?.name, status: mapStatus(m.state?.description), minute: num(m.state?.clock), hg, ag };
+  const o = { id: String(m.id), ko: Date.parse(m.date), round: m.round || null, season: m.league?.season != null ? String(m.league.season) : null, homeId: String(hid), awayId: String(aid), homeName: m.homeTeam?.name, awayName: m.awayTeam?.name, status: mapStatus(m.state?.description), minute: num(m.state?.clock), hg, ag, league: m.league?.id != null ? String(m.league.id) : null };
   if (m.venue) o.venue = m.venue.name || null;
   if (m.referee) o.referee = m.referee.name || null;
   if (m.forecast) o.weather = { status: m.forecast.status || '', temp: num(m.forecast.temperature) };
@@ -329,7 +338,7 @@ class HighlightlyProvider {
     return r.json();
   }
   async leagues() { const j = await this.get('/leagues', { countryCode: 'JP', limit: 100 }, 'other'); return (j.data || j || []).map(l => ({ id: l.id, name: l.name, seasons: (l.seasons || []).map(s => s.season) })); }
-  async listMatches({ season, date, offset = 0 }, kind) { const j = await this.get('/matches', { leagueId: CFG.leagueId, season, date, timezone: TZ, limit: 100, offset }, kind); const d = j.data || []; return { matches: d.map(x => { const o = normMatch(x); if (!o.season && season) o.season = String(season); return o; }), total: j.pagination?.totalCount ?? d.length }; }
+  async listMatches({ league, season, date, offset = 0 }, kind) { const lid = league || CFG.leagueId; const j = await this.get('/matches', { leagueId: lid, season, date, timezone: TZ, limit: 100, offset }, kind); const d = j.data || []; return { matches: d.map(x => { const o = normMatch(x); if (!o.season && season) o.season = String(season); if (!o.league) o.league = String(lid); return o; }), total: j.pagination?.totalCount ?? d.length }; }
   async matchDetail(id, _t, kind) { const j = await this.get('/matches/' + id, null, kind); return normMatch(Array.isArray(j) ? j[0] : j); }
   async lineups(id, _t, kind) { return normLineup(await this.get('/lineups/' + id, null, kind)); }
 }
@@ -473,6 +482,7 @@ const FEATS = [
   { k: 'heat', name: '暑さ（25℃超）', fmt: v => v.toFixed(0) + ' ℃超過', desc: '25℃を超えた分の気温。' },
   { k: 'cold', name: '寒さ（8℃未満）', fmt: v => v.toFixed(0) + ' ℃不足', desc: '8℃を下回った分の気温。' },
   { k: 'refHome', name: '主審のホーム勝率傾向', fmt: v => sgn(v * 100, 0) + ' pt', desc: 'この主審の試合でのホーム勝率 − リーグ平均（縮約付き）。' },
+  { k: 'j2', name: 'J2の試合', fmt: v => v ? 'J2' : 'J1', desc: 'J2の試合なら1。リーグによるホーム有利・引き分けやすさの違いを吸収する。' },
   { k: 'refCards', name: '主審のカード傾向', fmt: v => f2(v) + ' 枚', desc: 'この主審の1試合平均カード数 − リーグ平均。' },
 ];
 const W5 = [1, .85, .72, .61, .52];
@@ -515,6 +525,7 @@ function featuresFor(m, th, ta, H2H, FM, REF, lg) {
   if (fH && fA) { const rate = k => { const r = FM[k]; return ((r?.pts || 0) + 1.35 * 6) / ((r?.n || 0) + 6); }; rateH = rate(fH + '|' + fA); rateA = rate(fA + '|' + fH); }
   x.fm = rateH - rateA;
   x.tfm = fmvTeamScore(th, fH, fA) - fmvTeamScore(ta, fA, fH);
+  x.j2 = isJ2(m) ? 1 : 0;
   x.cards = wavg(th.hist, q => q.cards) - wavg(ta.hist, q => q.cards);
   const lh = th.hist.at(-1), la = ta.hist.at(-1);
   x.susp = lh && la && lh.red != null && la.red != null ? lh.red - la.red : NaN;
@@ -838,7 +849,7 @@ function mergeMatch(n) {
   for (const [k, v] of Object.entries(n)) { if (v == null) continue; if (k === 'detail') o.detail = o.detail || v; else o[k] = v; }
   return o;
 }
-function todaysMatches(day) { return Object.values(App.store.matches).filter(m => m.ko && jstDay(m.ko) === day && m.status !== 'PST').sort((a, b) => a.ko - b.ko); }
+function todaysMatches(day) { return Object.values(App.store.matches).filter(m => m.ko && jstDay(m.ko) === day && m.status !== 'PST' && !isJ2(m)).sort((a, b) => a.ko - b.ko); }
 function ensurePlan(day) {
   const meta = App.store.meta;
   if (meta.plan && meta.plan.day === day) {
@@ -860,10 +871,20 @@ function ensurePlan(day) {
   if (N) log(`本日のJ1は${N}試合。1試合あたり${per}回（${keep.map(k => k.label).join('・')}）の更新を割り当て${usedThere ? '' : `（${resetLabel()} のリセット後の回数から確保）`}`);
 }
 function remainingPlanned() { const p = App.store.meta.plan; if (!p) return 0; const until = nextReset(); return Object.values(p.slots).flat().filter(s => s.state === 'pending' && s.at < until).length; }
+// J2 のリーグIDを一度だけ調べる（1回消費）。見つからなければ J1 だけで続ける
+async function ensureJ2() {
+  const meta = App.store.meta; if (!isApi() || j2Id() || meta.j2Tried) return;
+  meta.j2Tried = true;
+  const ls = await App.provider.leagues(); const j2 = ls.find(l => /J2/i.test(l.name) && !/J1|J3|cup|カップ/i.test(l.name));
+  if (j2) { meta.j2LeagueId = String(j2.id); log(`J2 のリーグIDを取得（${j2.name}: ${j2.id}）`); } else log('J2 のリーグが見つかりませんでした', 'err');
+  App.dirty = true;
+}
 async function fetchToday(day) {
-  const r = await App.provider.listMatches({ date: day, season: CFG.currentSeason }, 'fixtures');
-  r.matches.forEach(mergeMatch); App.store.meta.fixturesDay = day; App.dirty = true;
-  log(`${day} の日程を取得（${r.matches.length}試合）`);
+  await ensureJ2();
+  const counts = [];
+  for (const lid of leagueIds()) { const r = await App.provider.listMatches({ league: lid, date: day, season: CFG.currentSeason }, 'fixtures'); r.matches.forEach(mergeMatch); counts.push(`${lid === CFG.leagueId ? 'J1' : 'J2'} ${r.matches.length}試合`); }
+  App.store.meta.fixturesDay = day; App.dirty = true;
+  log(`${day} の日程を取得（${counts.join('・')}）`);
 }
 async function execSlot(m, s) {
   const P = App.provider;
@@ -931,14 +952,16 @@ function backfillStats() {
 }
 function nextBackfillStep() {
   const meta = App.store.meta; const seasons = CFG.seasons.split(',').map(s => s.trim()).filter(Boolean);
-  for (const season of seasons) {
-    const L = meta.listed[season] = meta.listed[season] || { offset: 0, total: null, done: false };
-    if (season === CFG.currentSeason && L.done && Date.now() - (L.at || 0) > 3 * DAY) { L.offset = 0; L.done = false; }
-    if (!L.done) return async () => { const r = await App.provider.listMatches({ season, offset: L.offset }, 'list'); r.matches.forEach(mergeMatch); L.offset += 100; L.total = r.total; if (L.offset >= r.total || !r.matches.length) { L.done = true; L.at = Date.now(); } log(`${season}シーズンの日程・結果を取得（${Math.min(L.offset, r.total)}/${r.total}）`); App.retrain = true; };
+  // 日程・結果の一覧: J1 の各シーズン → J2 の各シーズン（J2 は toto 用。一覧だけで結果がそろうので安い）
+  for (const lid of leagueIds()) for (const season of seasons) {
+    const key = lid === CFG.leagueId ? season : `${lid}:${season}`;
+    const L = meta.listed[key] = meta.listed[key] || { offset: 0, total: null, done: false };
+    if (season === CFG.currentSeason && L.done && Date.now() - (L.at || 0) > (lid === CFG.leagueId ? 3 : 1) * DAY) { L.offset = 0; L.done = false; }
+    if (!L.done) return async () => { const r = await App.provider.listMatches({ league: lid, season, offset: L.offset }, 'list'); r.matches.forEach(mergeMatch); L.offset += 100; L.total = r.total; if (L.offset >= r.total || !r.matches.length) { L.done = true; L.at = Date.now(); } log(`${season}シーズンの日程・結果を取得（${Math.min(L.offset, r.total)}/${r.total}）`); App.retrain = true; };
   }
   const today = jstDay(Date.now());
   const fin = Object.values(App.store.matches).filter(m => m.status === 'FT' && jstDay(m.ko) !== today).sort((a, b) => b.ko - a.ko);
-  const needD = m => !m.detail && !m.detailTried, needL = m => !m.lineup?.home && !m.lineupTried;
+  const needD = m => !m.detail && !m.detailTried, needL = m => !isJ2(m) && !m.lineup?.home && !m.lineupTried;   // J2 はスタメンを集めない（回数節約）
   const nx = fin.find(m => needD(m) || needL(m));
   if (!nx) return null;
   if (needD(nx)) return async () => { const d = await App.provider.matchDetail(nx.id, null, 'history'); nx.detailTried = true; mergeMatch(d); App.retrain = true; };
@@ -947,7 +970,7 @@ function nextBackfillStep() {
 // キックオフから3時間以上たつのに終了になっていない試合（結果の取得が追加時間中だった等）。今日の試合も、更新枠が残っていなければ対象
 function staleMatch() {
   const pend = new Set(Object.entries(App.store.meta.plan?.slots || {}).filter(([, ss]) => ss.some(x => x.state === 'pending')).map(([id]) => id));
-  return Object.values(App.store.matches).filter(m => (m.status === 'NS' || m.status === 'LIVE' || m.status === 'HT') && m.ko < Date.now() - 3 * 3600e3 && !m.detailTried && !pend.has(m.id)).sort((a, b) => b.ko - a.ko)[0];
+  return Object.values(App.store.matches).filter(m => (m.status === 'NS' || m.status === 'LIVE' || m.status === 'HT') && m.ko < Date.now() - 3 * 3600e3 && !m.detailTried && !pend.has(m.id) && !isJ2(m)).sort((a, b) => b.ko - a.ko)[0];   // J2 は毎日の一覧の取り直しで結果が入るので予備は使わない
 }
 async function backfill() {
   let n = 0;
@@ -1022,7 +1045,7 @@ function recompute(retrain) {
 }
 
 /* ---------- 6. UI ---------- */
-const VIEWS = ['predict', 'factors', 'data', 'config'];
+const VIEWS = ['predict', 'toto', 'factors', 'data', 'config'];
 function route() { const v = location.hash.slice(1); App.view = VIEWS.includes(v) ? v : 'predict'; render(); }
 function statusLabel(m) {
   if (m.status === 'FT') return h('span', { class: 'st ft' }, '試合終了');
@@ -1050,7 +1073,7 @@ function matchCard(m) {
   const ns = nextSlot(m); if (ns && m.status !== 'FT') foot.push(h('span', null, '次回更新 ', h('b', { class: 'num' }, fmtTime(ns.at)), ` (${ns.label})`));
   const lastSnap = m.live?.at(-1); if (lastSnap && live) foot.push(h('span', null, `${liveLabel(lastSnap)}時点のデータ`));
   return h('button', { class: 'card' + (live ? ' is-live' : ''), onclick: () => openDetail(m.id) },
-    h('div', { class: 'mhead' }, h('span', null, `${m.round || ''} ${m.venue ? '・' + m.venue : ''}`), statusLabel(m)),
+    h('div', { class: 'mhead' }, h('span', null, `${isJ2(m) ? 'J2 ' : ''}${m.round || ''} ${m.venue ? '・' + m.venue : ''}`), statusLabel(m)),
     h('div', { class: 'teams' }, h('div', { class: 'tname' }, h('small', null, 'HOME'), m.homeName), scoreEl, h('div', { class: 'tname away' }, h('small', null, 'AWAY'), m.awayName)),
     pr ? pbar(ft ? pr.pre.probs : pr.now.probs) : h('div', { class: 'sub' }, '学習データが不足しているため予測できません（データ収集タブを参照）'),
     foot.length ? h('div', { class: 'mfoot' }, foot) : null);
@@ -1062,7 +1085,8 @@ function renderPredict() {
   if (CFG.mode === 'demo' && App.cloudMissing) el.append(h('div', { class: 'notice warn' }, h('b', null, 'サーバー収集データを読み込めませんでした。'), '通信状況を確認してください（claude.ai のアーティファクト内からは読み込めません）。いまはサンプルを表示しています。'));
   if (CFG.mode === 'demo') el.append(h('div', { class: 'notice warn' }, h('b', null, 'サンプルデータで動作中。'), 'チーム名・結果はすべて架空のシミュレーションです（一部チームには「雨に強い」「ホームで強い」などの傾向を仕込んであり、要因分析タブでモデルが見つけられるか確認できます）。今日の9試合は現在時刻に合わせて進行し、更新は予定した枠（試合前・15分ごと・結果）でだけ反映されます。実データは「設定」でHighlightlyのAPIキーを入れて切り替えます。'));
   else if (CFG.mode === 'api' && (!CFG.apiKey || !CFG.leagueId)) el.append(h('div', { class: 'notice warn' }, h('b', null, 'APIキーとリーグIDが未設定です。'), '「設定」タブで入力すると、日程の取得と過去データの収集が始まります。'));
-  const now = Date.now(), today = jstDay(now); const all = Object.values(App.store.matches).filter(m => m.ko).sort((a, b) => a.ko - b.ko);
+  if (j2Id()) el.append(h('div', { class: 'seg', role: 'group', 'aria-label': 'リーグ' }, ['J1', 'J2'].map(k => h('button', { 'aria-pressed': String((App.lgTab || 'J1') === k), onclick: () => { App.lgTab = k; renderPredict(); } }, k))));
+  const now = Date.now(), today = jstDay(now); const all = Object.values(App.store.matches).filter(m => m.ko && lgName(m) === (App.lgTab || 'J1')).sort((a, b) => a.ko - b.ko);
   const nextDay = all.find(m => jstDay(m.ko) > today)?.ko; const prevDay = [...all].reverse().find(m => jstDay(m.ko) < today && m.status === 'FT')?.ko;
   const tabs = [['today', '今日'], ['next', '次の試合日'], ['prev', '直近の結果']];
   el.append(h('div', { class: 'seg', role: 'group' }, tabs.map(([k, l]) => h('button', { 'aria-pressed': String(App.dayTab === k), onclick: () => { App.dayTab = k; renderPredict(); } }, l))));
@@ -1073,6 +1097,103 @@ function renderPredict() {
   if (!ms.length) { el.append(h('div', { class: 'empty' }, App.dayTab === 'today' ? '今日はJ1の試合がありません。空いたAPI枠は過去データの収集に使います。' : '該当する試合がありません。')); return; }
   if (App.dayTab === 'prev' && App.model) { let hit = 0, n = 0; ms.forEach(m => { const pr = currentPrediction(m); if (pr) { n++; if (pr.pre.probs.indexOf(Math.max(...pr.pre.probs)) === cls(m.hg, m.ag)) hit++; } }); el.append(h('div', { class: 'sub' }, `この日の試合前予測: ${n}試合中${hit}試合的中（この結果は学習データにも含まれます）`)); }
   el.append(h('div', { class: 'list' }, ms.map(matchCard)));
+}
+
+/* ---------- toto / mini toto ----------
+   各試合の 1（ホーム勝ち）/0（引き分け）/2（アウェイ勝ち）の確率から、予算内でどの試合をダブル・トリプルにすると
+   1等（全的中）の確率が最大になるかを求める。シングル=最も確率の高い1つ、ダブル=上位2つ、トリプル=3つ全部。
+   口数 = Π（各試合の選択数）≤ 予算/100円。ダブルの数 a・トリプルの数 b を状態にした動的計画法で厳密に解く。
+   2等・3等は「選んだ組み合わせのどれかが1試合・2試合だけ外れる」確率（各試合の外れ確率のポアソン二項分布） */
+const TOTO_KINDS = { toto: { n: 13, label: 'toto', prizes: ['1等（全的中）', '2等（1試合外れ）', '3等（2試合外れ）'], budget: 1600 }, mini: { n: 5, label: 'mini toto', prizes: ['当せん（全的中）'], budget: 400 } };
+const TOTO_MARK = ['1', '0', '2'];
+function totoLoad() { const d = LS.get('j1lab.toto', null) || {}; return { kind: d.kind || 'toto', budget: { toto: 1600, mini: 400, ...(d.budget || {}) }, picks: { toto: [], mini: [], ...(d.picks || {}) }, manual: d.manual || {} }; }
+function totoSave(st) { LS.set('j1lab.toto', st); }
+function totoProbs(id, st) {
+  const man = st.manual[id]; if (man) return { probs: man.probs, src: '手入力' };
+  const m = App.store.matches[id]; if (!m) return null;
+  const pr = currentPrediction(m); if (pr) return { probs: pr.pre.probs, src: 'モデル' };
+  return { probs: baseProbs(), src: 'リーグ平均（学習データ不足）' };
+}
+function totoOptimize(P, N) {
+  const opts = P.map(p => { const o = [0, 1, 2].sort((a, b) => p[b] - p[a]); return [1, 2, 3].map(k => ({ k, set: o.slice(0, k).sort(), s: Math.min(1, o.slice(0, k).reduce((t, i) => t + p[i], 0)) })); });
+  let dp = new Map([['0,0', { lp: 0, ch: [] }]]);
+  for (const op of opts) {
+    const nd = new Map();
+    for (const [key, v] of dp) { const [a, b] = key.split(',').map(Number); for (const o of op) { const a2 = a + (o.k === 2 ? 1 : 0), b2 = b + (o.k === 3 ? 1 : 0); if (2 ** a2 * 3 ** b2 > N) continue; const k2 = a2 + ',' + b2, lp = v.lp + Math.log(Math.max(o.s, 1e-12)); const cur = nd.get(k2); if (!cur || lp > cur.lp) nd.set(k2, { lp, ch: [...v.ch, o] }); } }
+    dp = nd;
+  }
+  let best = null; for (const v of dp.values()) if (!best || v.lp > best.lp) best = v;
+  const ch = best.ch, combos = ch.reduce((t, o) => t * o.k, 1);
+  let dist = [1]; for (const o of ch) { const q = 1 - o.s, nd = Array(dist.length + 1).fill(0); dist.forEach((v, i) => { nd[i] += v * o.s; nd[i + 1] += v * q; }); dist = nd; }
+  return { ch, combos, cost: combos * 100, pAll: Math.exp(best.lp), miss: dist };
+}
+const odds1 = p => p > 0 ? `約 ${Math.round(1 / p).toLocaleString('ja-JP')} 分の1` : '—';
+function renderToto() {
+  const el = $('#view-toto'); el.replaceChildren(); const st = totoLoad(); const K = TOTO_KINDS[st.kind];
+  const save = () => { totoSave(st); renderToto(); };
+  el.append(h('div', { class: 'seg', role: 'group', 'aria-label': 'くじの種類' }, Object.entries(TOTO_KINDS).map(([k, v]) => h('button', { 'aria-pressed': String(st.kind === k), onclick: () => { st.kind = k; save(); } }, `${v.label}（${v.n}試合）`))));
+  if (!j2Id() && CFG.mode !== 'demo') el.append(h('div', { class: 'notice warn' }, 'J2 のデータをまだ取得していません。サーバーが J2 の日程・結果を集めると、J2 の試合も選べるようになります（それまでは手入力で追加できます）。'));
+  const picks = st.picks[st.kind] = (st.picks[st.kind] || []).filter(id => App.store.matches[id] || st.manual[id]);
+  // 1) 対象試合の選択
+  const now = Date.now();
+  const cand = Object.values(App.store.matches).filter(m => m.ko && m.status === 'NS' && m.ko > now && m.ko - now < 16 * DAY && !picks.includes(m.id)).sort((a, b) => a.ko - b.ko);
+  const full = picks.length >= K.n;
+  const panelSel = h('div', { class: 'panel' }, h('h2', null, `対象試合（${picks.length} / ${K.n}）`),
+    h('div', { class: 'sub' }, `くじの対象試合を、販売サイトの順番どおりに下の候補から追加してください。J3 など候補にない試合は「手入力で追加」で確率を入れてください。判定は90分間の結果です（1=ホーム勝ち、0=引き分け、2=アウェイ勝ち）。`));
+  if (picks.length) panelSel.append(h('div', { class: 'tscroll' }, h('table', null,
+    h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, '試合'), h('th', { class: 'num' }, '1'), h('th', { class: 'num' }, '0'), h('th', { class: 'num' }, '2'), h('th', null, '確率の出所'), h('th', null, ''))),
+    h('tbody', null, picks.map((id, i) => { const m = App.store.matches[id], man = st.manual[id], tp = totoProbs(id, st);
+      const name = m ? `${isJ2(m) ? 'J2 ' : ''}${fmtDate(m.ko)} ${fmtTime(m.ko)} ${m.homeName} – ${m.awayName}` : `${man.home} – ${man.away}`;
+      const res = m && m.status === 'FT' && m.hg != null ? `（結果 ${m.hg}-${m.ag} → ${TOTO_MARK[cls(m.hg, m.ag)]}）` : '';
+      return h('tr', null, h('td', { class: 'num' }, String(i + 1)), h('td', null, name + res), ...tp.probs.map(p => h('td', { class: 'num' }, pct(p))), h('td', null, tp.src),
+        h('td', null, h('button', { class: 'linkbtn', onclick: () => { st.picks[st.kind] = picks.filter(x => x !== id); if (man) delete st.manual[id]; save(); } }, '外す'), i > 0 ? h('button', { class: 'linkbtn', style: 'margin-left:8px', onclick: () => { const a = picks.slice(); [a[i - 1], a[i]] = [a[i], a[i - 1]]; st.picks[st.kind] = a; save(); } }, '↑') : null));
+    })))));
+  if (!full) {
+    const byDay = {}; cand.forEach(m => (byDay[jstDay(m.ko)] = byDay[jstDay(m.ko)] || []).push(m));
+    const days = Object.keys(byDay).sort();
+    const sel = h('select', { 'aria-label': '候補の日付' }, days.map(d => h('option', { value: d }, `${fmtDate(Date.parse(d + 'T12:00:00+09:00'))}（${byDay[d].length}試合）`)));
+    if (App.totoDay && days.includes(App.totoDay)) sel.value = App.totoDay;
+    const list = h('div', null);
+    const fill = () => { App.totoDay = sel.value; list.replaceChildren(...(byDay[sel.value] || []).map(m => h('div', { class: 'btns', style: 'margin:4px 0' }, h('button', { class: 'btn', onclick: () => { st.picks[st.kind] = [...picks, m.id]; save(); } }, '＋'), h('span', null, `${lgName(m)} ${fmtTime(m.ko)} ${m.homeName} – ${m.awayName}`)))); };
+    sel.onchange = fill; fill();
+    panelSel.append(h('h3', null, '候補から追加'), days.length ? h('div', null, sel, list) : h('div', { class: 'sub' }, '16日以内の試合がまだありません。'));
+    const fh = h('input', { placeholder: 'ホーム', 'aria-label': 'ホームチーム' }), fa = h('input', { placeholder: 'アウェイ', 'aria-label': 'アウェイチーム' });
+    const fp = ['1（%）', '0（%）', '2（%）'].map((l, i) => h('input', { type: 'number', min: '0', max: '100', value: String([40, 28, 32][i]), 'aria-label': l, style: 'width:64px' }));
+    panelSel.append(h('h3', null, '手入力で追加（J3 など）'), h('div', { class: 'btns' }, fh, fa, ...fp, h('button', { class: 'btn', onclick: () => {
+      const v = fp.map(x => Math.max(0, +x.value || 0)), sm = v.reduce((a, b) => a + b, 0) || 1; const id = 'man' + Date.now();
+      st.manual[id] = { home: fh.value || 'ホーム', away: fa.value || 'アウェイ', probs: v.map(x => x / sm) }; st.picks[st.kind] = [...picks, id]; save(); } }, '追加')),
+      h('div', { class: 'sub' }, '確率が分からないときは、ホーム勝ち40%・引き分け28%・アウェイ勝ち32%（Jリーグの平均に近い値）のままで構いません。'));
+  }
+  el.append(panelSel);
+  // 2) 予算と買い方の最適化
+  const bud = h('input', { type: 'number', min: '100', step: '100', value: String(st.budget[st.kind]), 'aria-label': '予算（円）', style: 'width:110px' });
+  bud.onchange = () => { st.budget[st.kind] = Math.max(100, Math.floor((+bud.value || 100) / 100) * 100); save(); };
+  const panelOpt = h('div', { class: 'panel' }, h('h2', null, '買い方の最適化'), h('div', { class: 'btns' }, h('span', null, '予算'), bud, h('span', null, '円（1口100円）')));
+  if (picks.length < K.n) { panelOpt.append(h('div', { class: 'sub' }, `対象試合を${K.n}試合そろえると、予算内で1等の確率が最大になる買い方を表示します。`)); el.append(panelOpt); return; }
+  const P = picks.map(id => totoProbs(id, st).probs);
+  const N = Math.floor(st.budget[st.kind] / 100), R = totoOptimize(P, N), R1 = totoOptimize(P, 1);
+  const rand = (1 / 3) ** K.n;
+  panelOpt.append(h('div', { class: 'tiles' },
+    h('div', { class: 'tile' }, h('div', { class: 'k' }, '購入口数・金額'), h('div', { class: 'v' }, `${R.combos}口・${R.cost.toLocaleString('ja-JP')}円`)),
+    h('div', { class: 'tile' }, h('div', { class: 'k' }, K.prizes[0]), h('div', { class: 'v', style: 'font-size:16px' }, odds1(R.pAll))),
+    h('div', { class: 'tile' }, h('div', { class: 'k' }, 'でたらめに1口買う場合との比'), h('div', { class: 'v' }, `${Math.round(R.pAll / rand).toLocaleString('ja-JP')} 倍`))));
+  if (K.n === 13) panelOpt.append(h('div', { class: 'sub' }, `2等以上（外れ1試合以内）: ${odds1(R.miss[0] + R.miss[1])}　3等以上（外れ2試合以内）: ${odds1(R.miss[0] + R.miss[1] + R.miss[2])}　参考: シングル1口だけなら1等 ${odds1(R1.pAll)}`));
+  panelOpt.append(h('div', { class: 'tscroll' }, h('table', null,
+    h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, '試合'), h('th', null, '買う目'), h('th', { class: 'num' }, 'この試合が当たる確率'), h('th', null, '結果'))),
+    h('tbody', null, R.ch.map((o, i) => { const id = picks[i], m = App.store.matches[id], man = st.manual[id];
+      const act = m && m.status === 'FT' && m.hg != null ? cls(m.hg, m.ag) : null;
+      return h('tr', null, h('td', { class: 'num' }, String(i + 1)), h('td', null, m ? `${m.homeName} – ${m.awayName}` : `${man.home} – ${man.away}`),
+        h('td', null, h('b', null, o.set.map(k => TOTO_MARK[k]).join('・')), o.k > 1 ? (o.k === 2 ? '（ダブル）' : '（トリプル）') : ''), h('td', { class: 'num' }, pct(o.s, 1)),
+        h('td', { class: act == null ? '' : o.set.includes(act) ? 'hit' : 'miss' }, act == null ? '' : `${TOTO_MARK[act]} ${o.set.includes(act) ? '的中' : '外れ'}`));
+    })))));
+  // 予算ごとの目安
+  const budgets = [1, 2, 4, 8, 16, 32, 64, 128].filter(n => n <= Math.max(N * 4, 16));
+  panelOpt.append(h('h3', null, '予算と当せん確率の目安'), h('div', { class: 'tscroll' }, h('table', null,
+    h('thead', null, h('tr', null, h('th', { class: 'num' }, '予算'), h('th', { class: 'num' }, K.prizes[0]), K.n === 13 ? h('th', { class: 'num' }, '3等以上') : null, h('th', null, 'ダブル・トリプルの数'))),
+    h('tbody', null, budgets.map(n => { const r = totoOptimize(P, n); const d = r.ch.filter(o => o.k === 2).length, t = r.ch.filter(o => o.k === 3).length;
+      return h('tr', null, h('td', { class: 'num' }, `${(n * 100).toLocaleString('ja-JP')}円`), h('td', { class: 'num' }, odds1(r.pAll)), K.n === 13 ? h('td', { class: 'num' }, odds1(r.miss[0] + r.miss[1] + r.miss[2])) : null, h('td', null, `ダブル${d}・トリプル${t}`)); })))));
+  panelOpt.append(h('div', { class: 'sub' }, '確率はこのアプリのモデルの試合前予測（キックオフ後は固定した予測）です。モデルの確率が実際より偏っていると、計算上の当せん確率も実際とずれます。当せん金は売上の約50%が配分されるため、確率を上げても購入額を上回って回収できるとは限りません。'));
+  el.append(panelOpt);
 }
 
 function timelineSvg(m, pre) {
@@ -1363,7 +1484,7 @@ function render() {
   document.querySelectorAll('#tabs a').forEach(a => a.toggleAttribute('aria-current', false) || (a.dataset.v === App.view && a.setAttribute('aria-current', 'page')));
   VIEWS.forEach(v => { $('#view-' + v).hidden = v !== App.view; });
   const ae = document.activeElement; const inConfig = ae && ae.closest && ae.closest('#view-config') && ae.tagName !== 'BUTTON';
-  if (App.view === 'predict') renderPredict(); else if (App.view === 'factors') renderFactors(); else if (App.view === 'data') renderData(); else if (App.view === 'config' && !inConfig) renderConfig();
+  if (App.view === 'predict') renderPredict(); else if (App.view === 'toto') renderToto(); else if (App.view === 'factors') renderFactors(); else if (App.view === 'data') renderData(); else if (App.view === 'config' && !inConfig) renderConfig();
   if (App.openId) renderSheet();
 }
 let timer = null;
