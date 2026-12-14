@@ -130,7 +130,7 @@ function parseResult(html) {
   });
   return out;
 }
-async function updateTotoHist(meta, { now = Date.now(), fetchFn = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), log = console.log, force = false, maxRounds = 40 } = {}) {
+async function updateTotoHist(meta, { now = Date.now(), fetchFn = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), log = console.log, force = false, maxRounds = 80 } = {}) {
   const H = meta.totoHist = meta.totoHist || { rounds: {}, skip: [] };
   if (!force && now - (H.at || 0) < EVERY) return false;
   const get = async u => { const res = await fetchFn(u, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; personal-toto-helper)', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(20e3) }); if (!res.ok) throw new Error(`HTTP ${res.status}`); return Buffer.from(await res.arrayBuffer()).toString('utf8'); };
