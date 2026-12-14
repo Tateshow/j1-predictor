@@ -67,7 +67,7 @@ function toRound(id, parsed) {
 }
 
 async function getPage(n, fetchFn) {
-  const res = await fetchFn(URL(n), { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; personal-toto-helper)', 'Accept-Language': 'ja' } });
+  const res = await fetchFn(URL(n), { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; personal-toto-helper)', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(20e3) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
   const head = buf.subarray(0, 2048).toString('latin1');
