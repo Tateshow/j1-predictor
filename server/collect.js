@@ -33,14 +33,35 @@ if (!script) throw new Error('index.html にアプリのスクリプトが見つ
 const cut = script.indexOf('/* ---------- 6. UI ---------- */');
 if (cut < 0) throw new Error('index.html の UI 区切りが見つかりません');
 const noDom = () => { throw new Error('サーバーでは画面を使いません'); };
-const lib = new Function('document', 'location', 'window', 'localStorage', 'indexedDB',
-  script.slice(0, cut) + '\n;return { App, CFG, Quota, HighlightlyProvider, ensurePlan, runDueSlots, backfill, fetchToday, ensureJ2, recompute, updatePredLog, jstDay, quotaDay, log };'
+const makeLib = () => new Function('document', 'location', 'window', 'localStorage', 'indexedDB',
+  script.slice(0, cut) + '\n;return { App, CFG, Quota, HighlightlyProvider, ensurePlan, runDueSlots, backfill, fetchToday, ensureJ2, recompute, updatePredLog, predictPre, baseProbs, jstDay, quotaDay, log };'
 )({ documentElement: { cloneNode: noDom }, createElement: noDom, querySelector: () => null }, { hostname: 'server' }, {}, undefined, undefined);
+const lib = makeLib();
 const { App, CFG } = lib;
 
 (async () => {
   if (!KEY && !DRY) { console.log('HIGHLIGHTLY_API_KEY が未設定のため、何もせず終了します（リポジトリの Settings → Secrets で設定してください）'); setOutput('changed', 'false'); return; }
   Object.assign(CFG, { mode: 'api', apiKey: KEY, endpoint: 'direct', leagueId: '84182', seasons: '2025,2026,2027', currentSeason: '2027', daily: 100, reserve: 5, perMatchCap: 9, resetHour: 9, slotEarlyMin: DAEMON ? 0 : 3 });   // 待機型は枠の時刻ちょうど、1回きりの起動は少し前倒し
+
+  /* toto の過去の回の予測確率（想定当せん額の推定用）。その回の最初の試合の前日までの結果だけで学習し直したモデルで計算する
+     （結果を知ったモデルで計算すると当たりやすく見えるため）。1回の処理で学習し直すのは数回まで */
+  function totoHistProbs(limit = 6) {
+    const H = store.meta.totoHist; if (!H) return 0;
+    const need = new Map();
+    for (const R of Object.values(H.rounds)) for (const st of Object.values(R.sets)) if (!st.probs) { const c = st.rows.map(x => x.date).sort()[0]; if (!need.has(c)) need.set(c, []); need.get(c).push(st); }
+    let n = 0;
+    for (const c of [...need.keys()].sort().slice(0, limit)) {
+      const cutAt = Date.parse(c + 'T00:00:00+09:00'), L = makeLib(); Object.assign(L.CFG, CFG, { apiKey: '' });
+      const st = JSON.parse(JSON.stringify({ matches: store.matches, meta: { ...store.meta, log: [], plan: null, totoHist: null }, predLog: {} }));
+      for (const m of Object.values(st.matches)) if (m.ko >= cutAt && m.status !== 'NS') { m.status = 'NS'; m.hg = m.ag = null; }
+      L.App.store = st; L.App.quota = new L.Quota(null); L.recompute(true);
+      const ms = Object.values(st.matches);
+      for (const set of need.get(c)) set.probs = set.rows.map(x => { const t = Date.parse(x.date + 'T12:00:00+09:00'); const m = ms.find(m => m.homeId === x.hid && m.awayId === x.aid && Math.abs(m.ko - t) < 2 * 86400e3); const row = m && L.App.rowById[m.id]; return (row ? L.predictPre(row).probs : L.baseProbs()).map(v => +v.toFixed(4)); });
+      n++;
+    }
+    if (n) lib.log(`[toto] 過去の回の予測確率を${n}日分計算（残り${Math.max(0, need.size - n)}日分）`);
+    return n;
+  }
 
   const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '{}';
   const store = JSON.parse(raw || '{}');
@@ -65,7 +86,7 @@ const { App, CFG } = lib;
   async function cycle() {
     calls = 0; stop = '';
     const before = JSON.stringify({ ...store, meta: { ...meta, cloud: undefined, serverQuota: undefined } });
-    if (!DRY) { try { await toto.updateToto(meta, { log: m => lib.log(m) }); } catch (e) { lib.log('[toto] ' + e.message, 'err'); } }   // toto の対象試合（半日に1回、API回数は使わない）
+    if (!DRY) { try { await toto.updateToto(meta, { log: m => lib.log(m) }); await toto.updateTotoHist(meta, { log: m => lib.log(m) }); totoHistProbs(); } catch (e) { lib.log('[toto] ' + e.message, 'err'); } }   // toto の対象試合（半日に1回、API回数は使わない）
     if (DRY) stop = '動作確認（APIは呼ばない）';
     else if (q.blocked()) stop = `上限到達のため休止中（${new Date(q.blockedUntil).toISOString()} まで）`;
     else {

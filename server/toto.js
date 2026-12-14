@@ -107,4 +107,51 @@ async function updateToto(meta, { now = Date.now(), fetchFn = fetch, sleep = ms 
   return changed;
 }
 
-module.exports = { updateToto, parseRound, toRound, teamId, withYear, TEAM_JA };
+
+// ---- 過去の回の結果と当せん金（想定当せん額の推定用）
+// 結果一覧（1ページ）から開催回を拾い、まだ持っていないJリーグの回について「くじ情報」（チーム名）と「くじ結果」（結果・当せん金）を取得する
+const RES_LIST = 'https://store.toto-dream.com/dcs/subos/screen/pi04/spin011/PGSPIN01101InitLotResultLsttoto.form';
+const RES_URL = n => `https://store.toto-dream.com/dcs/subos/screen/pi04/spin011/PGSPIN01101LnkHoldCntLotResultLsttoto.form?holdCntId=${n}`;
+const RES_SEC = { 'toto': 'toto', 'mini toto-A組': 'miniA', 'mini toto-B組': 'miniB' };
+const yen = x => { const v = String(x).replace(/[^\d]/g, ''); return v ? +v : 0; };
+const flat = html => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]+>/g, '|').replace(/&nbsp;/g, ' ').replace(/\s*\|\s*/g, '|').replace(/\|+/g, '|');
+function parseResult(html) {
+  const t = flat(html), out = {};
+  const heads = [...t.matchAll(/第(\d+)回 (toto|mini toto-A組|mini toto-B組|totoGOAL\d?)\s*くじ結果/g)];
+  heads.forEach((hd, j) => {
+    const k = RES_SEC[hd[2]]; if (!k) return;
+    const seg = t.slice(hd.index, j + 1 < heads.length ? heads[j + 1].index : t.length);
+    const marks = []; const r = /\|\d{2}\/\d{2}\|[^|]*\|(\d{1,2})\|[^|]+\|(?:\d+-\d+|[^|]*)\|[^|]+\|([012*])(?=\|)/g; let x;
+    while ((x = r.exec(seg))) marks[+x[1] - 1] = x[2];
+    const pz = seg.match(/当せん金\|(.*?)\|当せん口数\|(.*?)\|次回への繰越金\|(.*?)\|このくじ/);
+    if (!pz || !marks.length) return;
+    const nums = s => s.split('|').map(yen);
+    out[k] = { marks: marks.map(v => v ?? '*').join(''), prize: nums(pz[1]), winners: nums(pz[2]), carry: nums(pz[3]) };
+  });
+  return out;
+}
+async function updateTotoHist(meta, { now = Date.now(), fetchFn = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), log = console.log, force = false, maxRounds = 40 } = {}) {
+  const H = meta.totoHist = meta.totoHist || { rounds: {}, skip: [] };
+  if (!force && now - (H.at || 0) < EVERY) return false;
+  const get = async u => { const res = await fetchFn(u, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; personal-toto-helper)', 'Accept-Language': 'ja' }, signal: AbortSignal.timeout(20e3) }); if (!res.ok) throw new Error(`HTTP ${res.status}`); return Buffer.from(await res.arrayBuffer()).toString('utf8'); };
+  let added = 0, pages = 0;
+  try {
+    const list = await get(RES_LIST); pages++;
+    const ids = [...new Set([...list.matchAll(/holdCntId=(\d+)/g)].map(m => +m[1]))].sort((a, b) => b - a);
+    const todo = ids.filter(id => !H.rounds[id] && !H.skip.includes(id)).slice(0, maxRounds);
+    for (const id of todo) {
+      await sleep(GAP_MS); const info = await getPage(id, fetchFn); pages++;
+      const rd = toRound(id, parseRound(info));
+      if (!rd) { H.skip.push(id); continue; }                  // 海外サッカーなどJリーグのない回
+      await sleep(GAP_MS); const res = parseResult(await get(RES_URL(id))); pages++;
+      const sets = {};
+      for (const [k, rows] of Object.entries(rd.sets)) { const r = res[k]; if (!r || r.marks.length !== rows.length) continue; sets[k] = { rows: rows.map((x, i) => ({ hid: x.hid, aid: x.aid, date: x.date, mark: r.marks[i] })), prize: r.prize, winners: r.winners, carry: r.carry }; }
+      if (Object.keys(sets).length) { H.rounds[id] = { saleEnd: rd.saleEnd, sets }; added++; } else H.skip.push(id);
+    }
+  } catch (e) { log(`[toto] 過去の結果の取得に失敗: ${e.message}`); }
+  H.at = now; H.src = 'スポーツくじオフィシャルサイト（toto-dream.com）';
+  if (added) log(`[toto] 過去の回の結果・当せん金を${added}回分取得（${pages}ページ、計${Object.keys(H.rounds).length}回）`);
+  return added > 0;
+}
+
+module.exports = { updateToto, updateTotoHist, parseRound, parseResult, toRound, teamId, withYear, TEAM_JA };
